@@ -22,7 +22,8 @@ BOOL MXUpdateStreamConfig(uint32_t q[kMXStreamConfigQuads], const MXRouterTable 
 // Keeps the card equal to the settings, in the original's order: router, application and standalone words at the start, then only what changes.
 @interface MXCardLink : NSObject
 - (instancetype)initWithDevice:(MXDevice *)d port:(id<MXCardPort>)p; // nil if the card is not laid out as expected. Reads only.
-- (BOOL)sendEverything; - (void)settingChanged:(NSString *)key; - (BOOL)mixerStep; // YES while levels are still moving; call every 10 ms
+- (BOOL)sendEverything; - (void)settingChanged:(NSString *)key; - (void)moveLevels; - (void)noteChange:(NSString *)key; // collects changes made together, sends them at once and moves the levels, also while the mouse is held down
+- (BOOL)mixerStep; // YES while levels are still moving; call every 10 ms
 - (NSDictionary *)snapshot; - (BOOL)restore:(NSDictionary *)s; // everything this class can change, as it was found
-- (NSData *)peaks; @property (nonatomic, copy, readonly) NSString *failure;
+- (NSData *)peaks; @property (nonatomic, copy, readonly) NSString *failure; @property (nonatomic, copy) void (^failed)(NSString *why);
 @end

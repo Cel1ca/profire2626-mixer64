@@ -13,9 +13,9 @@ BOOL MXUpdateStreamConfig(uint32_t q[kMXStreamConfigQuads], const MXRouterTable 
     uint32_t *r = q + 2 + tx * E; r[0] = t->rx0; r[1] = 1; if (t->rx1) { r[E] = t->rx1; r[E + 1] = 0; } return YES;
 }
 enum { EAP = 0xe0200000, EXPANDED = 0x1000 };
-@implementation MXCardLink { MXDevice *dev; id<MXCardPort> port; uint32_t sec[18], now[288], target[288]; }
+@implementation MXCardLink { MXDevice *dev; id<MXCardPort> port; uint32_t sec[18], now[288], target[288]; NSMutableSet *waiting; NSTimer *mover; }
 - (uint32_t)section:(int)i { return EAP + 4 * sec[2 * i]; }
-- (BOOL)fail:(NSString *)s { if (!_failure) { _failure = [s copy]; NSLog(@"ProFire 2626: %@; nothing more is sent.", s); } return NO; } // after any failure the link only goes quiet, it never guesses
+- (BOOL)fail:(NSString *)s { if (!_failure) { _failure = [s copy]; NSLog(@"ProFire 2626: %@; nothing more is sent.", s); if (_failed) _failed(s); } return NO; } // after any failure the link only goes quiet, it never guesses
 - (instancetype)initWithDevice:(MXDevice *)d port:(id<MXCardPort>)p {
     if (!(self = [super init])) return nil; dev = d; port = p; static const uint32_t size[9] = {4, 2, 289, 128, 129, 270, 6144, 16, 4};
     if (![p readQuads:sec count:18 at:EAP]) return nil; for (int i = 0; i < 9; i++) if (sec[2 * i + 1] != size[i] || sec[2 * i] < 18 || sec[2 * i] > 0x4000) return nil;
@@ -41,6 +41,17 @@ enum { EAP = 0xe0200000, EXPANDED = 0x1000 };
     else if (starts(@[@"masterVolumeKnob", @"standaloneConverterMode", @"standaloneOpticalPortBMode"])) [self sendApplication];
     else if (starts(@[@"standaloneSampleRate", @"standaloneSMUXMode", @"standaloneSyncSource"])) [self sendStandalone];
     else if (starts(@[@"level", @"mute", @"solo", @"pan", @"aux"])) [self aimMixer]; }
+static BOOL any(NSString *k, NSArray *a) { for (NSString *p in a) if ([k hasPrefix:p]) return YES; return NO; }
+- (void)noteChange:(NSString *)k {
+    if (!waiting) waiting = [NSMutableSet set]; BOOL first = !waiting.count; [waiting addObject:k]; if (!first) return;
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ NSSet *all = self->waiting.copy; [self->waiting removeAllObjects]; BOOL routed = NO, aimed = NO;
+        for (NSString *x in all) { BOOL r = any(x, @[@"mixerSource", @"outputRoutingPair", @"active", @"inputChannelOrdering"]), l = any(x, @[@"level", @"pan", @"aux", @"mute", @"solo"]); if ((r && routed) || (l && aimed)) continue; routed |= r; aimed |= l; [self settingChanged:x]; }
+        [self moveLevels]; }); CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+- (void)moveLevels { // common modes: the original used a thread of its own, so levels followed the mouse during a drag
+    if (mover || ![self mixerStep]) return; __weak typeof(self) me = self;
+    mover = [NSTimer timerWithTimeInterval:.01 repeats:YES block:^(NSTimer *t) { MXCardLink *l = me; if (l && [l mixerStep]) return; [t invalidate]; if (l) l->mover = nil; }]; [NSRunLoop.mainRunLoop addTimer:mover forMode:NSRunLoopCommonModes];
+}
 - (NSDictionary *)snapshot {
     NSData *(^get)(uint32_t, int) = ^NSData *(uint32_t at, int n) { NSMutableData *d = [NSMutableData dataWithLength:4 * n]; return [port readQuads:d.mutableBytes count:n at:at] ? d : nil; }; NSMutableArray *r = [NSMutableArray array], *c = [NSMutableArray array];
     for (int m = 0; m < 3; m++) { uint32_t base = [self section:6] + 2 * EXPANDED * m; NSData *t = get(base, 129), *q = get(base + EXPANDED, kMXStreamConfigQuads); if (!t || !q) return nil; [r addObject:t]; [c addObject:q]; }
