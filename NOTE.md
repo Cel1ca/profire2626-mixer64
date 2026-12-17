@@ -66,3 +66,6 @@ Goal: identical look/behaviour to the original i386 panel; card must work at onc
 - "!" on a source is now rechecked when the source itself changes by undo/load.
 - The "ports become silent" warning is NOT part of the panel: class MXInactivePortPanel has no nib in either app and nothing calls it. Dropped from the list.
 - INSTALLER: mixer64/make-pkg.sh -> mixer64/dist/ProFire 2626 Mixer <version>.pkg (ignored by git: holds original resources, never publish). App only, to /Applications; no driver, no scripts, no login items. The script expands and checks the package. Installing it has NOT been tested.
+- 2026-12-17 18:19 LIVE READ with consent (tools/pfpeaks, read-only, log snapshots/peaks-181924.txt): 50 peak reads + 13 lock reads in 10 s, lock stayed c0 throughout. So small reads did not drop the lock this time; it does not clear the earlier, larger dumps.
+  - CoreAudio rate was 88200 before and 44100 after. The tool has no write or rate call. Who changed it is NOT known (no trace in the system log; Audio MIDI Setup was open): ask the user.
+  - Peaks: small values on analog in 1-8 in the first second, then all 0 to the end, outputs 0. Max words do not fit the expected default table (e.g. 0010f101, 00ebb050 at entry 26), probably caught during the rate change. Live meter layout therefore NOT verified; needs a run at a steady rate with music playing.
