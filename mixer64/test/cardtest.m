@@ -1,6 +1,16 @@
 // Offline checks of MXCard. Usage: cardtest "M-Audio ProFire.app" snapshot.txt   Never touches the card.
 #import "../src/MXCard.h"
 extern NSBundle *MXResourceBundle;
+@interface FakeCard : NSObject <MXCardPort> { @public NSMutableData *mem; NSMutableArray *log; int rebuilt, writesToFail; } @end
+@implementation FakeCard // the control space of the card, 0xe0200000 up; commands copy "new routing" where the card would
+- (instancetype)init { self = [super init]; mem = [NSMutableData dataWithLength:0x8000]; log = [NSMutableArray array]; writesToFail = -1; uint32_t s[18] = {19,4,23,2,25,289,314,128,442,129,571,270,841,6144,6985,16,7001,4}; memcpy(mem.mutableBytes, s, 72);
+    uint32_t *q = mem.mutableBytes; for (int m = 0; m < 3; m++) { uint32_t *c = q + 841 + 1024 + 2048 * m; c[0] = c[1] = 2; int low = m == 0 ? 16 : m == 1 ? 8 : 4; c[2] = c[136] = 10; c[69] = c[203] = low; c[4] = 0x2d63694d; } return self; }
+- (BOOL)ok:(uint32_t)a count:(int)n { return a >= 0xe0200000 && a + 4 * n <= 0xe0208000 && n > 0; }
+- (BOOL)readQuads:(uint32_t *)q count:(int)n at:(uint32_t)a { if (![self ok:a count:n]) return NO; memcpy(q, (char *)mem.bytes + (a - 0xe0200000), 4 * n); return YES; }
+- (BOOL)writeQuads:(const uint32_t *)w count:(int)n at:(uint32_t)a { if (![self ok:a count:n] || writesToFail == 0) return NO; if (writesToFail > 0) writesToFail--; uint32_t *q = mem.mutableBytes; int at = (a - 0xe0200000) / 4; memcpy(q + at, w, 4 * n); [log addObject:@(at)];
+    if (at == 23) { int m = w[0] & 0x10000 ? 0 : w[0] & 0x20000 ? 1 : 2; memcpy(q + 841 + 2048 * m, q + 442, 4 * 129); q[23] &= 0x7fffffff; q[24] = 0; } return YES; }
+- (BOOL)rebuildStreams:(NSArray *)c { rebuilt++; uint32_t *q = mem.mutableBytes; for (int m = 0; m < 3; m++) for (int i = 0; i < 270; i++) q[841 + 1024 + 2048 * m + i] = OSReadBigInt32([c[m] bytes], 4 * i); return YES; }
+@end
 static int bad; static void check(const char *n, BOOL ok) { printf("%s %s\n", ok ? "ok  " : "FAIL", n); bad += !ok; }
 static int from(MXRouterTable *t, int dest) { for (int i = 0; i < t->count; i++) if ((t->entry[i] & 0xff) == dest) return t->entry[i] >> 8; return -1; }
 int main(int c, char **v) { @autoreleasepool {
@@ -21,4 +31,14 @@ int main(int c, char **v) { @autoreleasepool {
     for (int i = 1; i <= 4; i++) [g setValue:@(14 + i) forKey:[NSString stringWithFormat:@"outputRoutingPair%d", i]]; a = MXRouterTableForRate(d, 44100); BOOL ok = YES; for (int i = 0; i < 8; i++) ok &= from(&a, 0x50 + i) == [snap[@(0x50 + i)] intValue]; check("software returns 1-8 to the analog outputs: same codes as the card", ok && e.count == 96);
     ok = YES; for (int i = 0; i < 8; i++) ok &= from(&a, 0xb0 + i) == [snap[@(0xb0 + i)] intValue]; check("analog inputs to the Mac: same codes as the card", ok);
     for (NSNumber *rate in @[@44100, @88200, @176400]) for (NSNumber *md in @[@0, @1]) { [g setValue:md forKey:@"opticalPortBMode"]; a = MXRouterTableForRate(d, rate.intValue); NSMutableSet *u = [NSMutableSet set]; for (int i = 0; i < a.count; i++) [u addObject:@(a.entry[i] & 255)]; check([NSString stringWithFormat:@"%@ Hz, port B mode %@: no destination twice, %d entries", rate, md, a.count].UTF8String, (int)u.count == a.count && a.count <= kMXRouterMax); }
+    { uint32_t w[5]; d = [[MXDevice alloc] initWithModel:@"ProFire 2626"]; g = d.general; MXApplicationWords(d, w); printf("application words %08x %08x (card snapshot 0000000f 00000002)\n", w[0], w[1]); MXStandaloneWords(d, w); printf("standalone words %08x %08x %08x %08x %08x (card snapshot 0000000c 0 0 0 1)\n", w[0], w[1], w[2], w[3], w[4]);
+      FakeCard *f = [FakeCard new]; uint32_t *q = f->mem.mutableBytes; MXCardLink *L = [[MXCardLink alloc] initWithDevice:d port:f]; check("connecting writes nothing", L && f->log.count == 0); check("start sends everything", [L sendEverything]);
+      BOOL same = YES; int tr[3] = {44100, 88200, 176400}; for (int i = 0; i < 3; i++) { MXRouterTable t = MXRouterTableForRate(d, tr[i]); same &= q[841 + 2048 * i] == t.count && !memcmp(q + 842 + 2048 * i, t.entry, 4 * t.count); } check("the card holds the original's three tables", same);
+      check("streams rebuilt once, 16+10, names kept", f->rebuilt == 1 && q[841 + 1024 + 2] == 16 && q[841 + 1024 + 69] == 10 && q[841 + 1024 + 136] == 16 && q[841 + 1024 + 203] == 10 && q[841 + 1024 + 4] == 0x2d63694d); [L sendEverything]; check("not rebuilt again when nothing changed", f->rebuilt == 1);
+      int steps = 1; while ([L mixerStep] && steps < 99) steps++; check("levels arrive in 16 gentle steps", steps == 16 && q[26] == 0x2d41 && q[26 + 16] == 0x4000); check("then nothing is written", ![L mixerStep]);
+      [f->log removeAllObjects]; [d.settings[@"masterMixPair"] setValue:@-12 forKey:@"levelL"]; [L settingChanged:@"levelL"]; while ([L mixerStep]) {} check("a fader writes only levels", q[26 + 16] == MXCoefficient(-12) && [[NSSet setWithArray:f->log] isEqual:[NSSet setWithObject:@26]]);
+      [f->log removeAllObjects]; [g setValue:@0 forKey:@"masterVolumeKnobAnalogOut1_2"]; [L settingChanged:@"masterVolumeKnobAnalogOut1_2"]; check("the knob assignment writes only its words", [f->log isEqual:@[@7001]] && !(q[7001] & 1));
+      [f->log removeAllObjects]; [g setValue:@20 forKey:@"outputRoutingPair1"]; [L settingChanged:@"outputRoutingPair1"]; check("a router change sends three tables, no rebuild", [f->log isEqual:@[@442, @23, @442, @23, @442, @23]] && f->rebuilt == 1); q[314 + 52 + 16] = 0x0fffb030; check("meters read the mixer inputs", [d peakInWords:L.peaks atIndex:16] == 0 || [d peakInWords:L.peaks atIndex:16] == -12);
+      f->writesToFail = 2; [L settingChanged:@"outputRoutingPair1"]; [f->log removeAllObjects]; f->writesToFail = -1; [L settingChanged:@"outputRoutingPair1"]; check("after an error nothing more is sent", L.failure && f->log.count == 0 && !L.peaks);
+      f = [FakeCard new]; ((uint32_t *)f->mem.mutableBytes)[5] = 1; check("a card with other section sizes is refused", ![[MXCardLink alloc] initWithDevice:d port:f]); }
     puts(bad ? "FAILED" : "all passed"); return bad; } }
