@@ -1,16 +1,18 @@
 #!/bin/sh
-# Puts the preference pane, the MIDI driver and the FireWire driver in place (the FireWire driver last: CHANGED decides about kmutil). Leaves identical ones alone; keeps a copy of a different one before replacing it.
+# Puts ProFire Agent with its LaunchAgent, the preference pane, the MIDI driver and the FireWire driver in place (the FireWire driver last: CHANGED decides about kmutil). Leaves identical ones alone; keeps a copy of a different one before replacing it.
 set -e; V="${3%/}"; P="$V/Library/Application Support/ProFireMixer"; B="$P/driver-backup-$(date +%Y%m%d-%H%M%S)"
 place() { # name, folder
     S="$P/Installer/$1"; D="$V$2/$1"; CHANGED=
-    [ -d "$S" ] || { echo "$1: payload missing"; exit 1; }
-    if [ -d "$D" ] && diff -r "$S" "$D" >/dev/null 2>&1; then echo "$1: same version already installed, nothing changed"; return 0; fi
+    [ -e "$S" ] || { echo "$1: payload missing"; exit 1; }
+    if [ -e "$D" ] && diff -r "$S" "$D" >/dev/null 2>&1; then echo "$1: same version already installed, nothing changed"; return 0; fi
     mkdir -p "$V$2"; T="$P/Installer/.new.$$"; rm -rf "$T"; ditto --norsrc --noextattr "$S" "$T"
     [ "$(id -u)" != 0 ] || chown -R root:wheel "$T"
     chmod -R go-w "$T"; diff -r "$S" "$T"
     if [ -e "$D" ]; then mkdir -p "$B"; mv "$D" "$B/$1"; echo "$1: previous one kept in $B"; fi
     mv "$T" "$D"; CHANGED=1; echo "$1: installed, restart the Mac"
 }
+place "ProFire Agent.app" "/Library/Application Support/M-Audio"
+place com.maudio.profire.helper.plist /Library/LaunchAgents
 place "M-Audio ProFirePanel.prefPane" /Library/PreferencePanes
 place "M-Audio FWMIDI DICE.plugin" "/Library/Audio/MIDI Drivers"
 place M-AudioFireWireDICE.kext /Library/Extensions
