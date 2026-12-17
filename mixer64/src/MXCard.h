@@ -14,6 +14,10 @@ void MXStandaloneWords(MXDevice *d, uint32_t w[5]);                      // beha
 enum { kMXStreamConfigQuads = 270 };                                     // 0x438 bytes: tx and rx stream counts, then 4 x (audio, midi, 64 of names, ac3)
 BOOL MXUpdateStreamConfig(uint32_t q[kMXStreamConfigQuads], const MXRouterTable *t); // YES if the channel counts had to change
 
+NSArray<NSDictionary *> *MXChannelNames(MXDevice *d, int rate);          // full names, numbers, categories, by the driver's keys InputChannel1..., OutputChannel1...
+typedef struct { BOOL locked, tellDriver; int rate; } MXSyncState;       // external clock, read once a second
+MXSyncState MXReadSync(const uint32_t ext[4], uint32_t globalStatus, int smuxMode, int rateNow); // ext = source, locked, rate index, ADAT user bits
+
 // The card as seen by the link: the real one, or a simulated one in the tests.
 @protocol MXCardPort
 - (BOOL)readQuads:(uint32_t *)q count:(int)n at:(uint32_t)address; - (BOOL)writeQuads:(const uint32_t *)q count:(int)n at:(uint32_t)address;

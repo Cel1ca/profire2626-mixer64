@@ -15,7 +15,7 @@ static NSString *loc(NSString *k) { return [MXResourceBundle localizedStringForK
 - (instancetype)initWithModel:(NSString *)n {
     if (!(self = [super init])) return nil; NSString *(^path)(NSString *) = ^(NSString *f) { return [MXResourceBundle pathForResource:f ofType:@"plist" inDirectory:@"Devices"]; };
     _constants = [NSDictionary dictionaryWithContentsOfFile:path(n)]; NSDictionary *f = [NSDictionary dictionaryWithContentsOfFile:path([n stringByAppendingString:@" factory settings"])];
-    if (!_constants || !f) return nil; _factorySettings = f; _settings = CFBridgingRelease(CFPropertyListCreateDeepCopy(NULL, (CFPropertyListRef)f, kCFPropertyListMutableContainers));
+    if (!_constants || !f) return nil; _factorySettings = f; _syncLocked = YES; _settings = CFBridgingRelease(CFPropertyListCreateDeepCopy(NULL, (CFPropertyListRef)f, kCFPropertyListMutableContainers));
     for (NSMutableDictionary *m in [self groups]) for (NSString *k in m.allKeys) [m addObserver:self forKeyPath:k options:NSKeyValueObservingOptionOld | NSKeyValueObservingOptionNew context:kCtx];
     return self;
 }

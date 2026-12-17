@@ -7,6 +7,18 @@ void MXStandaloneWords(MXDevice *d, uint32_t w[5]) {
     static const int rates[7] = {32000, 44100, 48000, 88200, 96000, 176400, 192000}; NSDictionary *g = d.general; memset(w, 0, 20); w[0] = [g[@"standaloneSyncSource"] intValue]; w[2] = [g[@"standaloneSMUXMode"] intValue]; w[4] = 1;
     for (int i = 0; i < 7; i++) if (rates[i] == [g[@"standaloneSampleRate"] intValue]) w[4] = i;
 }
+NSArray<NSDictionary *> *MXChannelNames(MXDevice *d, int rate) {
+    NSDictionary *g = d.general; BOOL spdif = [g[@"opticalPortBMode"] boolValue]; int adat = rate > 96000 ? 2 : rate > 48000 ? 4 : 8, n = 1; NSMutableDictionary *full = [NSMutableDictionary dictionary], *num = [NSMutableDictionary dictionary], *cat = [NSMutableDictionary dictionary];
+    NSArray *port = @[@"Analog", @"ADAT Port A", spdif ? @"S/PDIF Port B" : @"ADAT Port B", @"S/PDIF Coax"], *on = @[@"activeInputsAnalog", @"activeInputsOpticalPortA", @"activeInputsOpticalPortB", @"activeInputsCoaxSPDIF"]; const int count[4] = {8, adat, spdif ? 2 : adat, 2};
+    void (^put)(NSString *, NSString *, int) = ^(NSString *key, NSString *c, int i) { num[key] = [NSString stringWithFormat:@"%d", i]; cat[key] = c; full[key] = [NSString stringWithFormat:@"%@ %d", c, i]; };
+    for (NSNumber *o in g[@"inputChannelOrdering"]) { int k = o.intValue; if (k < 0 || k > 3 || ![g[on[k]] boolValue]) continue; for (int i = 1; i <= count[k]; i++) put([NSString stringWithFormat:@"InputChannel%d", n++], [@"Input " stringByAppendingString:port[k]], i); }
+    for (int i = 1; i <= 26; i++) put([NSString stringWithFormat:@"OutputChannel%d", i], @"Output SWReturn", i); return @[full, num, cat];
+}
+MXSyncState MXReadSync(const uint32_t e[4], uint32_t status, int smux, int now) {
+    static const int rates[7] = {32000, 44100, 48000, 88200, 96000, 176400, 192000}; BOOL bad = (status & 3) != 1; int r = e[2] <= 6 ? rates[e[2]] : (int)e[2]; // bit 0 source locked, bit 1 rate conflict
+    if (e[0] == 5 || e[0] == 6) { int b = e[3], x = smux == 1 ? 2 : smux == 2 ? 4 : b & 0x10 ? (now > 48000 ? 2 : 1) : (b & 12) == 8 ? 4 : (b & 12) == 4 ? 2 : 1; r *= x; } // ADAT carries 88.2 and more as several slower channels
+    BOOL known = NO; for (int i = 0; i < 7; i++) known |= r == rates[i]; return (MXSyncState){known && !bad && e[1] != 0, known && (r != now || bad), r};
+}
 BOOL MXUpdateStreamConfig(uint32_t q[kMXStreamConfigQuads], const MXRouterTable *t) { // the original compares the counts at the places of a 2+2 stream layout
     enum { E = 67 }; if (q[2] == t->tx0 && q[2 + E] == t->tx1 && q[2 + 2 * E] == t->rx0 && q[2 + 3 * E] == t->rx1) return NO;
     int tx = t->tx1 ? 2 : 1; q[0] = tx; q[1] = t->rx1 ? 2 : 1; q[2] = t->tx0; q[3] = 1; if (t->tx1) { q[2 + E] = t->tx1; q[3 + E] = 0; }

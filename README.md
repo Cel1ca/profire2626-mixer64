@@ -3,8 +3,10 @@
 Work in progress: a 64-bit rebuild of the control panel / mixer for the M-Audio ProFire 2626 FireWire
 interface (DICE/TCAT). The original panel (1.1.4) is 32-bit only and cannot run on macOS 10.15 or later.
 
-**It does not control the card yet.** The app opens, shows the original four pages and responds to the mouse,
-saves, loads and undoes settings, but nothing is sent to the card.
+**It controls the card since v0.4**, tested on one ProFire 2626 with macOS 12 at 44.1 kHz: mixer, router, meters, settings
+files, undo. The app sends its settings as soon as it opens; the card's previous state is saved first in
+`~/Library/Application Support/ProFireMixer/` and can be put back with `--restore FILE`. `--offline` leaves the card alone.
+Turn your speakers down before the first start: with factory settings the volume knob controls outputs 1/2 only.
 
 ![Mixer page](docs/render/Window-Mixer-2-aux.png)
 

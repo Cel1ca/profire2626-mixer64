@@ -5,8 +5,8 @@
 <key>CFBundleIdentifier</key><string>local.profire2626.mixer64</string>
 <key>CFBundleName</key><string>ProFire 2626 Mixer</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.3</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>0.4</string>
+<key>CFBundleVersion</key><string>4</string>
 <key>CFBundleIconFile</key><string>application</string>
 <key>CFBundleDevelopmentRegion</key><string>English</string>
 <key>LSMinimumSystemVersion</key><string>10.13</string>
