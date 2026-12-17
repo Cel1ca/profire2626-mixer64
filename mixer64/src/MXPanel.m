@@ -225,9 +225,9 @@ static NSArray *loadNib(NSString *n, id owner) {
     NSRect f = [w frameRectForContentRect:NSMakeRect(0, 0, z.width + 20, z.height + 53)]; f.origin = NSMakePoint(w.frame.origin.x, NSMaxY(w.frame) - f.size.height);
     if (!NSEqualRects(f, w.frame)) [w setFrame:f display:YES animate:a]; [self layoutPages]; self.tabView.needsDisplay = YES;
 }
-// Smaller pages are centred and keep to the top. The original tab view trims (10, 6) off each page.
+// Smaller pages sit at the top left, as the user remembers them. The original tab view trims (10, 6) off each page.
 - (void)layoutPages {
     NSSize b = self.tabView.contentRect.size;
-    for (NSTabViewItem *i in self.tabView.tabViewItems) { MXTabItemController *c = i.identifier; [i.view setFrameSize:b]; NSSize z = NSMakeSize(c.idealSize.width - 10, c.idealSize.height - 6); c.rootView.frame = NSMakeRect(floor((b.width - z.width) / 2), b.height - z.height, z.width, z.height); [c layoutPage]; }
+    for (NSTabViewItem *i in self.tabView.tabViewItems) { MXTabItemController *c = i.identifier; [i.view setFrameSize:b]; NSSize z = NSMakeSize(c.idealSize.width - 10, c.idealSize.height - 6); c.rootView.frame = NSMakeRect(0, b.height - z.height, z.width, z.height); [c layoutPage]; }
 }
 @end
