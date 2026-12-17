@@ -242,7 +242,7 @@ static NSArray *loadNib(NSString *n, id owner) {
 - (NSTabView *)tabView { return MXOutlets(self)[@"fTabView"]; }
 + (instancetype)openWithDevice:(MXDevice *)d {
     MXWindowOwner *o = [MXWindowOwner new]; NSArray *t = loadNib(@"DeviceWindow", o); MXPanelWindowController *w = MXOutlets(o)[@"fDeviceWindowInstance"]; if (!w) return nil;
-    w->nibObjects = [NSMutableArray arrayWithObject:t]; w.window = MXOutlets(w)[@"fPanelWindow"]; w.window.releasedWhenClosed = NO; w.device = d; [w loadPages]; w.window.delegate = (id)w; d.undoManager = [NSUndoManager new]; return w;
+    w->nibObjects = [NSMutableArray arrayWithObject:t]; w.window = MXOutlets(w)[@"fPanelWindow"]; w.window.releasedWhenClosed = NO; w.device = d; [w loadPages]; w.window.delegate = (id)w; [w tabView:MXOutlets(w)[@"fTabView"] didSelectTabViewItem:[MXOutlets(w)[@"fTabView"] selectedTabViewItem]]; d.undoManager = [NSUndoManager new]; return w;
 }
 - (void)loadPages {
     NSTabView *tv = self.tabView; tv.delegate = nil; for (NSTabViewItem *i in tv.tabViewItems.copy) [tv removeTabViewItem:i];
