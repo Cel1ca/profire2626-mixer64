@@ -1,5 +1,5 @@
 #!/bin/sh
-# Puts the FireWire driver and the MIDI driver in place. Leaves identical ones alone; keeps a copy of a different one before replacing it.
+# Puts the preference pane, the MIDI driver and the FireWire driver in place (the FireWire driver last: CHANGED decides about kmutil). Leaves identical ones alone; keeps a copy of a different one before replacing it.
 set -e; V="${3%/}"; P="$V/Library/Application Support/ProFireMixer"; B="$P/driver-backup-$(date +%Y%m%d-%H%M%S)"
 place() { # name, folder
     S="$P/Installer/$1"; D="$V$2/$1"; CHANGED=
@@ -11,6 +11,7 @@ place() { # name, folder
     if [ -e "$D" ]; then mkdir -p "$B"; mv "$D" "$B/$1"; echo "$1: previous one kept in $B"; fi
     mv "$T" "$D"; CHANGED=1; echo "$1: installed, restart the Mac"
 }
+place "M-Audio ProFirePanel.prefPane" /Library/PreferencePanes
 place "M-Audio FWMIDI DICE.plugin" "/Library/Audio/MIDI Drivers"
 place M-AudioFireWireDICE.kext /Library/Extensions
 if [ -n "$CHANGED" ]; then
