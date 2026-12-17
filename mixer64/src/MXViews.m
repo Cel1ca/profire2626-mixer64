@@ -60,7 +60,7 @@ static const float kMeterDB[7] = {-64, -50, -30, -20, -10, -3, 0}, kFaderDB[8] =
 }
 - (NSText *)setUpFieldEditorAttributes:(NSText *)t { t = [super setUpFieldEditorAttributes:t]; if ([t isKindOfClass:NSTextView.class]) ((NSTextView *)t).textContainerInset = NSMakeSize(0, 3); t.drawsBackground = NO; return t; }
 @end
-@interface MXChannelLabelTextField : NSTextField @end
+@interface MXChannelLabelTextField : NSTextField { NSString *oldName; } @end
 @implementation MXChannelLabelTextField
 + (Class)cellClass { return MXChannelLabelTextFieldCell.class; }
 - (instancetype)initWithCoder:(NSCoder *)d {
@@ -68,6 +68,11 @@ static const float kMeterDB[7] = {-64, -50, -30, -20, -10, -3, 0}, kFaderDB[8] =
         [k setClass:MXChannelLabelTextFieldCell.class forClassName:n]; self = [super initWithCoder:d]; [k setClass:old forClassName:n]; NSRect f = self.frame; f.size.height = 21; self.frame = f; return self; }
     return [super initWithCoder:d];
 }
+// One click renames the channel; Return or a click elsewhere keeps the name, Esc puts the old one back.
+- (void)mouseDown:(NSEvent *)e { if (self.isEditable) { [super mouseDown:e]; return; } oldName = self.stringValue; self.editable = self.selectable = YES; self.textColor = NSColor.blackColor; [self.window makeFirstResponder:self]; self.needsDisplay = YES; }
+- (void)textDidEndEditing:(NSNotification *)n { [super textDidEndEditing:n]; [self mxDone]; }
+- (void)mxDone { self.editable = self.selectable = NO; self.textColor = NSColor.whiteColor; self.needsDisplay = YES; if (self.window.firstResponder == self || [self currentEditor]) [self.window makeFirstResponder:nil]; }
+- (void)cancelOperation:(id)x { [self abortEditing]; self.stringValue = oldName ?: @""; [self mxDone]; }
 @end
 // Box is 21 px high: -[MXChannelStripController awakeFromNib] sets 0x41a80000 over the 17 px of the nib.
 @interface MXStaticChannelLabelTextField : MXChannelLabelTextField @end
@@ -286,7 +291,10 @@ static void dbLabel(int i, float db, CGFloat right, CGFloat y, BOOL bg) {
 @implementation MXPopUpButtonCell
 - (void)drawWithFrame:(NSRect)f inView:(NSView *)v {
     MXMenuButton *b = (id)v; static MXThemeElement *e; if (!e) e = [[MXThemeElement alloc] initWithBaseName:@"popup-control"];
-    if (b.mxImage) { MXComposite(b.mxImage, f.origin, 1); return; }
+    if (b.mxImage) { // "!" replaces the arrow while the chosen source is switched off
+        MXComposite(b.selectionIsInvalid ? [NSImage themeImageNamed:@"input-popup-background.png"] ?: b.mxImage : b.mxImage, f.origin, 1);
+        if (b.selectionIsInvalid) [@"!" drawAtPoint:NSMakePoint(NSMidX(f) - 2, f.origin.y + 2) withAttributes:@{NSForegroundColorAttributeName: NSColor.whiteColor, NSFontAttributeName: [NSFont menuFontOfSize:16]}];
+        return; }
     [e drawVariant:@"base" inRect:f inView:v alpha:self.isEnabled ? 1 : .33];
     if (self.numberOfItems <= 0) return;
     NSAttributedString *t = [self.selectedItem.title ?: @"" themeMenuTextAttributedStringWithStyle:b.selectionIsInvalid ? 12 : self.isEnabled ? 0 : MXStyleDisabled]; NSSize z = t.size;
