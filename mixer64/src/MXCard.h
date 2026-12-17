@@ -23,5 +23,6 @@ BOOL MXUpdateStreamConfig(uint32_t q[kMXStreamConfigQuads], const MXRouterTable 
 @interface MXCardLink : NSObject
 - (instancetype)initWithDevice:(MXDevice *)d port:(id<MXCardPort>)p; // nil if the card is not laid out as expected. Reads only.
 - (BOOL)sendEverything; - (void)settingChanged:(NSString *)key; - (BOOL)mixerStep; // YES while levels are still moving; call every 10 ms
+- (NSDictionary *)snapshot; - (BOOL)restore:(NSDictionary *)s; // everything this class can change, as it was found
 - (NSData *)peaks; @property (nonatomic, copy, readonly) NSString *failure;
 @end

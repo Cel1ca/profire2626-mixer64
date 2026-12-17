@@ -41,5 +41,17 @@ enum { EAP = 0xe0200000, EXPANDED = 0x1000 };
     else if (starts(@[@"masterVolumeKnob", @"standaloneConverterMode", @"standaloneOpticalPortBMode"])) [self sendApplication];
     else if (starts(@[@"standaloneSampleRate", @"standaloneSMUXMode", @"standaloneSyncSource"])) [self sendStandalone];
     else if (starts(@[@"level", @"mute", @"solo", @"pan", @"aux"])) [self aimMixer]; }
+- (NSDictionary *)snapshot {
+    NSData *(^get)(uint32_t, int) = ^NSData *(uint32_t at, int n) { NSMutableData *d = [NSMutableData dataWithLength:4 * n]; return [port readQuads:d.mutableBytes count:n at:at] ? d : nil; }; NSMutableArray *r = [NSMutableArray array], *c = [NSMutableArray array];
+    for (int m = 0; m < 3; m++) { uint32_t base = [self section:6] + 2 * EXPANDED * m; NSData *t = get(base, 129), *q = get(base + EXPANDED, kMXStreamConfigQuads); if (!t || !q) return nil; [r addObject:t]; [c addObject:q]; }
+    NSData *x = get([self section:2] + 4, 288), *a = get([self section:8], 4), *s = get([self section:7], 5); return x && a && s ? @{@"router": r, @"streams": c, @"mixer": x, @"application": a, @"standalone": s} : nil;
+}
+- (BOOL)restore:(NSDictionary *)s {
+    NSArray *r = s[@"router"], *c = s[@"streams"]; if (r.count != 3 || c.count != 3 || [s[@"mixer"] length] != 1152 || [s[@"application"] length] != 16 || [s[@"standalone"] length] != 20) return NO; NSMutableArray *cfg = [NSMutableArray array]; BOOL rebuild = NO;
+    for (int m = 0; m < 3; m++) { if ([r[m] length] != 516 || [c[m] length] != 4 * kMXStreamConfigQuads) return NO; uint32_t t[129], q[kMXStreamConfigQuads]; const uint32_t *old = [c[m] bytes]; memcpy(t, [r[m] bytes], 516); if (t[0] < 1 || t[0] > 128) return NO; for (int i = 1; i < 129; i++) t[i] &= 0xffff;
+        if (![port readQuads:q count:kMXStreamConfigQuads at:[self section:6] + EXPANDED * (2 * m + 1)]) return NO; rebuild |= memcmp(q, old, sizeof q) != 0; for (int i = 0; i < kMXStreamConfigQuads; i++) q[i] = OSSwapHostToBigInt32(old[i]); [cfg addObject:[NSData dataWithBytes:q length:sizeof q]];
+        if (![port writeQuads:t count:129 at:[self section:4]] || ![self command:0x10000 << m | 1]) return NO; }
+    return [port writeQuads:[s[@"application"] bytes] count:4 at:[self section:8]] && [port writeQuads:[s[@"standalone"] bytes] count:5 at:[self section:7]] && [port writeQuads:[s[@"mixer"] bytes] count:288 at:[self section:2] + 4] && (!rebuild || [port rebuildStreams:cfg]);
+}
 - (NSData *)peaks { if (_failure) return nil; int first = MXRouterTableForRate(dev, [dev.general[@"sampleRate"] intValue]).firstMixerEntry; uint32_t q[20]; if (![port readQuads:q count:20 at:[self section:3] + 4 * first]) return nil; for (int i = 0; i < 20; i++) q[i] = OSSwapHostToBigInt32(q[i]); return [NSData dataWithBytes:q length:sizeof q]; }
 @end

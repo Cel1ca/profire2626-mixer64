@@ -23,6 +23,7 @@ static NSString *loc(NSString *k) { return [MXResourceBundle localizedStringForK
 - (void)changeKey:(NSString *)k of:(id)o to:(id)v { [o setValue:v forKey:k]; }
 - (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)c context:(void *)x {
     if (x != kCtx) { [super observeValueForKeyPath:k ofObject:o change:c context:x]; return; } id old = c[NSKeyValueChangeOldKey]; if ([old isEqual:c[NSKeyValueChangeNewKey]]) return;
+    if (self.settingChanged) self.settingChanged(k);
     if (self.undoManager) { [self.undoManager setActionName:loc(@"Settings Change")]; [[self.undoManager prepareWithInvocationTarget:self] changeKey:k of:o to:old]; }
     if (self.preferencePath) { [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(savePersistentSettings) object:nil]; [self performSelector:@selector(savePersistentSettings) withObject:nil afterDelay:2.125]; }
 }

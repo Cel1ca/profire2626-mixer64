@@ -7,7 +7,7 @@ NSArray *MXSourceKeys(void); // general settings that change which sources exist
 @property (nonatomic, strong) NSDictionary *constants; @property (nonatomic, strong) NSMutableDictionary *settings;
 - (instancetype)initWithModel:(NSString *)name; - (NSMutableDictionary *)general; - (BOOL)isValidMixPointPair:(int)i; - (BOOL)isValidMixPointPair:(int)i forRate:(int)rate;
 // Saved a moment after every change, like the original. preferencePath nil = never saved (tests).
-@property (nonatomic, copy) NSData *(^rawPeaks)(void); // 20 or more big-endian peak words, as the card gives them; nil = no card, meters stay dark
+@property (nonatomic, copy) void (^settingChanged)(NSString *key); @property (nonatomic, copy) NSData *(^rawPeaks)(void); // 20 or more big-endian peak words, as the card gives them; nil = no card, meters stay dark
 - (int)peakInWords:(NSData *)w atIndex:(int)i; // dB, -64...0
 @property (nonatomic, copy) NSString *preferencePath; @property (nonatomic, strong) NSUndoManager *undoManager;
 - (void)loadPersistentSettings; - (void)savePersistentSettings; - (NSDictionary *)factorySettings; - (void)loadSettings:(NSDictionary *)d;
