@@ -1,0 +1,7 @@
+  table of 72 entries loaded, result 00000000
+mixer in the path: rc=0x0
+0 dB      max peak: mixer in 17/18 143 143, main mix 143 143, lock 000000c0
+-12 dB    max peak: mixer in 17/18 2ef 2ee, main mix 2ef 2ee, lock 000000c0
+0 dB      max peak: mixer in 17/18 244 244, main mix 244 244, lock 000000c0
+  table of 52 entries loaded, result 00000000
+RESTORED: table rc=0x0, levels rc=0x0, lock 000000c0
