@@ -214,13 +214,20 @@ static NSArray *loadNib(NSString *n, id owner) {
     NSDictionary *names = @{@"MixerView": @"Mixer", @"RouterView": @"Router", @"HardwareSettingsView": @"Settings", @"AboutView": @"About"}; NSMutableArray *a = [NSMutableArray array];
     for (NSString *n in self.device.constants[@"controllerNibs"]) {
         [self loadNib:n owner:self]; MXTabItemController *c = MXOutlets(self)[@"fTabViewItemInstance"]; if (!c) continue; [a addObject:c]; c.windowController = self; [c loadDevice:self.device];
-        NSTabViewItem *i = [[NSTabViewItem alloc] initWithIdentifier:c]; i.label = names[n] ?: n; i.view = c.rootView; [tv addTabViewItem:i]; }
+        NSTabViewItem *i = [[NSTabViewItem alloc] initWithIdentifier:c]; i.label = names[n] ?: n; NSView *box = [NSView new]; [box addSubview:c.rootView]; c.rootView.autoresizingMask = NSViewNotSizable; i.view = box; [tv addTabViewItem:i]; }
     self.pages = a; self.window.title = self.device.constants[@"displayName"]; tv.delegate = self; [tv selectTabViewItemAtIndex:0]; [self updateWindowFrameAnimated:NO];
 }
 - (void)tabView:(NSTabView *)t didSelectTabViewItem:(NSTabViewItem *)i { for (MXTabItemController *c in self.pages) [c tabWasSelected:c == i.identifier]; [self updateWindowFrameAnimated:self.window.isVisible]; }
-// The top edge stays put. Original size: page + (20, 75) with the old 22 px title bar, so content = page + (20, 53).
+// One size for every tab, as the user asked: the largest page. (The 1.1.4 code resizes the window per tab.)
+// Only adding Aux rows can make it grow. Content = page + (20, 53); the top edge stays put.
 - (void)updateWindowFrameAnimated:(BOOL)a {
-    MXTabItemController *c = self.tabView.selectedTabViewItem.identifier; if (!self.pages || !c) return; NSWindow *w = self.window; NSSize z = c.idealSize; NSRect f = [w frameRectForContentRect:NSMakeRect(0, 0, z.width + 20, z.height + 53)];
-    f.origin = NSMakePoint(w.frame.origin.x, NSMaxY(w.frame) - f.size.height); [w setFrame:f display:YES animate:a]; [c layoutPage]; self.tabView.needsDisplay = YES;
+    if (!self.pages.count) return; NSWindow *w = self.window; NSSize z = NSZeroSize; for (MXTabItemController *c in self.pages) { z.width = MAX(z.width, c.idealSize.width); z.height = MAX(z.height, c.idealSize.height); }
+    NSRect f = [w frameRectForContentRect:NSMakeRect(0, 0, z.width + 20, z.height + 53)]; f.origin = NSMakePoint(w.frame.origin.x, NSMaxY(w.frame) - f.size.height);
+    if (!NSEqualRects(f, w.frame)) [w setFrame:f display:YES animate:a]; [self layoutPages]; self.tabView.needsDisplay = YES;
+}
+// Smaller pages are centred and keep to the top. The original tab view trims (10, 6) off each page.
+- (void)layoutPages {
+    NSSize b = self.tabView.contentRect.size;
+    for (NSTabViewItem *i in self.tabView.tabViewItems) { MXTabItemController *c = i.identifier; [i.view setFrameSize:b]; NSSize z = NSMakeSize(c.idealSize.width - 10, c.idealSize.height - 6); c.rootView.frame = NSMakeRect(floor((b.width - z.width) / 2), b.height - z.height, z.width, z.height); [c layoutPage]; }
 }
 @end
