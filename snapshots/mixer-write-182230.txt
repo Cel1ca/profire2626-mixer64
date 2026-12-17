@@ -1,0 +1,5 @@
+router: 52 entries, 0 mixer outputs going somewhere
+lock 000000c0, old values saved, 48 differ from the new ones
+write rc=0x0
+read back rc=0x0, 0 differ from what was sent, 48 differ from before; lock 000000c0
+00002d41 00002d41 00002d41 00002d41 00002d41 00002d41 00002d41 00002d41 00002d41 00002d41 00002d41 00002d41 00002d41 00002d41 00002d41 00002d41 00004000 00000000 
