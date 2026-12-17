@@ -45,8 +45,9 @@ static void merge(NSMutableDictionary *to, id from) {
 - (NSMutableDictionary *)general { return self.settings[@"generalSettings"]; }
 - (id)valueForUndefinedKey:(NSString *)k { return self.constants[k]; }
 // Source pairs: 0 none, 1-4 analog, 5-8 ADAT A, 9-12 ADAT B, 13 coax, 14 S/PDIF on port B, 15-27 software returns, 28-34 Aux, 35 mixer.
-- (BOOL)isValidMixPointPair:(int)i {
-    NSDictionary *g = self.general; int rate = [g[@"sampleRate"] intValue], sw = [g[@"activeSoftwareReturns"] intValue]; BOOL r96 = rate <= 96000, r48 = rate <= 48000, b = [g[@"activeInputsOpticalPortB"] boolValue], spdif = [g[@"opticalPortBMode"] boolValue];
+- (BOOL)isValidMixPointPair:(int)i { return [self isValidMixPointPair:i forRate:[self.general[@"sampleRate"] intValue]]; }
+- (BOOL)isValidMixPointPair:(int)i forRate:(int)rate {
+    NSDictionary *g = self.general; int sw = [g[@"activeSoftwareReturns"] intValue]; BOOL r96 = rate <= 96000, r48 = rate <= 48000, b = [g[@"activeInputsOpticalPortB"] boolValue], spdif = [g[@"opticalPortBMode"] boolValue];
     BOOL (^adat)(int) = ^BOOL(int k) { return k == 0 || (k == 1 ? r96 : r48); };
     if (i < 0 || i > 35) return NO; if (i == 0) return YES;
     if (i <= 4) return [g[@"activeInputsAnalog"] boolValue];

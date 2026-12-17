@@ -5,7 +5,7 @@ NSMutableDictionary *MXOutlets(id o);
 NSArray *MXSourceKeys(void); // general settings that change which sources exist
 @interface MXDevice : NSObject // unknown keys come from the device description
 @property (nonatomic, strong) NSDictionary *constants; @property (nonatomic, strong) NSMutableDictionary *settings;
-- (instancetype)initWithModel:(NSString *)name; - (NSMutableDictionary *)general; - (BOOL)isValidMixPointPair:(int)i;
+- (instancetype)initWithModel:(NSString *)name; - (NSMutableDictionary *)general; - (BOOL)isValidMixPointPair:(int)i; - (BOOL)isValidMixPointPair:(int)i forRate:(int)rate;
 // Saved a moment after every change, like the original. preferencePath nil = never saved (tests).
 @property (nonatomic, copy) NSString *preferencePath; @property (nonatomic, strong) NSUndoManager *undoManager;
 - (void)loadPersistentSettings; - (void)savePersistentSettings; - (NSDictionary *)factorySettings; - (void)loadSettings:(NSDictionary *)d;
