@@ -10,10 +10,10 @@ static void watchClock(MXDevice *d) { // the internal clock needs no watching
     t = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *x) { uint32_t e[4], st; MXDevice *m = w; if (!m || ![port readSync:e status:&st]) return; MXSyncState s = MXReadSync(e, st, [m.general[@"SMUXMode"] intValue], [m.general[@"sampleRate"] intValue]); if (s.tellDriver) [port setDriverProperty:@(s.rate) forKey:@"MAExternalSyncProperty"]; if (s.locked != m.syncLocked) m.syncLocked = s.locked; }];
 }
 static BOOL connectCard(MXDevice *d, NSString *dir) {
-    port = [MXFireWirePort port]; card = port ? [[MXCardLink alloc] initWithDevice:d port:port] : nil; NSDictionary *was = [card snapshot]; if (!was) { NSLog(@"no ProFire 2626: the panel works offline"); return NO; }
+    port = [MXFireWirePort port]; port.patience = 3; card = port ? [[MXCardLink alloc] initWithDevice:d port:port] : nil; NSDictionary *was = [card snapshot]; if (!was) { NSLog(@"no ProFire 2626: the panel works offline"); return NO; }
     NSDateFormatter *f = [NSDateFormatter new]; f.dateFormat = @"yyyyMMdd-HHmmss"; [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil]; NSString *file = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"card-before-%@.plist", [f stringFromDate:NSDate.date]]];
     if (![was writeToFile:file atomically:YES]) { alert(@"Cannot save the card's present state.", @"Nothing was sent to it."); return NO; } NSLog(@"card state saved in %@", file);
-    [d.general setValue:@(port.sampleRate) forKey:@"sampleRate"]; [d.general setValue:@(port.clockSource) forKey:@"syncSource"]; if (![card sendEverything]) { alert(@"The ProFire 2626 did not accept the settings.", card.failure); return NO; } [card moveLevels]; nameChannels(d); watchClock(d);
+    [d.general setValue:@(port.sampleRate) forKey:@"sampleRate"]; [d.general setValue:@(port.clockSource) forKey:@"syncSource"]; if (![card sendEverything]) { alert(@"The ProFire 2626 did not accept the settings.", card.failure); return NO; } port.patience = 0; [card moveLevels]; nameChannels(d); watchClock(d);
     __weak MXDevice *w = d; card.failed = ^(NSString *why) { w.settingChanged = nil; dispatch_async(dispatch_get_main_queue(), ^{ alert(@"The ProFire 2626 stopped accepting settings.", why); }); };
     d.settingChanged = ^(NSString *k) {
         if ([k isEqualToString:@"sampleRate"]) dispatch_async(dispatch_get_main_queue(), ^{ port.sampleRate = [w.general[k] intValue]; nameChannels(w); });

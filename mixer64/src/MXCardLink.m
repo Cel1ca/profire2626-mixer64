@@ -25,9 +25,14 @@ BOOL MXUpdateStreamConfig(uint32_t q[kMXStreamConfigQuads], const MXRouterTable 
     uint32_t *r = q + 2 + tx * E; r[0] = t->rx0; r[1] = 1; if (t->rx1) { r[E] = t->rx1; r[E + 1] = 0; } return YES;
 }
 enum { EAP = 0xe0200000, EXPANDED = 0x1000 };
-@implementation MXCardLink { MXDevice *dev; id<MXCardPort> port; uint32_t sec[18], now[288], target[288]; NSMutableSet *waiting; NSTimer *mover; }
+@implementation MXCardLink { MXDevice *dev; id<MXCardPort> port; uint32_t sec[18], now[288], target[288]; NSMutableSet *waiting, *late; NSTimer *mover, *again; }
 - (uint32_t)section:(int)i { return EAP + 4 * sec[2 * i]; }
 - (BOOL)fail:(NSString *)s { if (!_failure) { _failure = [s copy]; NSLog(@"ProFire 2626: %@; nothing more is sent.", s); if (_failed) _failed(s); } return NO; } // after any failure the link only goes quiet, it never guesses
+- (BOOL)fail:(NSString *)s resend:(NSString *)what { // a busy card is no failure: the same part is sent again, with the settings of that moment, until it gets through
+    if (!port.busy) return [self fail:s]; if (!late) late = [NSMutableSet set]; [late addObject:what]; if (again) return NO; __weak typeof(self) me = self;
+    again = [NSTimer timerWithTimeInterval:.25 repeats:YES block:^(NSTimer *t) { MXCardLink *l = me; if (!l) { [t invalidate]; return; } [l sendLate]; if (l->late.count && !l->_failure) return; [t invalidate]; l->again = nil; }]; [NSRunLoop.mainRunLoop addTimer:again forMode:NSRunLoopCommonModes]; return NO;
+}
+- (void)sendLate { NSSet *w = late.copy; [late removeAllObjects]; if (!_failure && [w containsObject:@"router"]) [self sendRouter]; if (!_failure && [w containsObject:@"application"]) [self sendApplication]; if (!_failure && [w containsObject:@"standalone"]) [self sendStandalone]; }
 - (instancetype)initWithDevice:(MXDevice *)d port:(id<MXCardPort>)p {
     if (!(self = [super init])) return nil; dev = d; port = p; static const uint32_t size[9] = {4, 2, 289, 128, 129, 270, 6144, 16, 4};
     if (![p readQuads:sec count:18 at:EAP]) return nil; for (int i = 0; i < 9; i++) if (sec[2 * i + 1] != size[i] || sec[2 * i] < 18 || sec[2 * i] > 0x4000) return nil;
@@ -37,19 +42,19 @@ enum { EAP = 0xe0200000, EXPANDED = 0x1000 };
 - (BOOL)sendRouter {
     static const int rates[3] = {44100, 88200, 176400}; NSMutableArray *cfg = [NSMutableArray array]; BOOL rebuild = NO;
     for (int m = 0; m < 3; m++) { MXRouterTable t = MXRouterTableForRate(dev, rates[m]); uint32_t q[kMXStreamConfigQuads], w[129];
-        if (![port readQuads:q count:kMXStreamConfigQuads at:[self section:6] + EXPANDED * (2 * m + 1)]) return [self fail:@"cannot read the stream configuration"]; rebuild |= MXUpdateStreamConfig(q, &t);
+        if (![port readQuads:q count:kMXStreamConfigQuads at:[self section:6] + EXPANDED * (2 * m + 1)]) return [self fail:@"cannot read the stream configuration" resend:@"router"]; rebuild |= MXUpdateStreamConfig(q, &t);
         for (int i = 0; i < kMXStreamConfigQuads; i++) q[i] = OSSwapHostToBigInt32(q[i]); [cfg addObject:[NSData dataWithBytes:q length:sizeof q]];
-        w[0] = t.count; memcpy(w + 1, t.entry, 4 * t.count); if (![port writeQuads:w count:t.count + 1 at:[self section:4]] || ![self command:0x10000 << m | 1]) return [self fail:@"router table refused"]; }
+        w[0] = t.count; memcpy(w + 1, t.entry, 4 * t.count); if (![port writeQuads:w count:t.count + 1 at:[self section:4]] || ![self command:0x10000 << m | 1]) return [self fail:@"router table refused" resend:@"router"]; }
     return !rebuild || [port rebuildStreams:cfg] || [self fail:@"the driver refused the new streams"];
 }
-- (BOOL)sendApplication { uint32_t w[4]; MXApplicationWords(dev, w); return [port writeQuads:w count:4 at:[self section:8]] || [self fail:@"cannot write the application settings"]; }
-- (BOOL)sendStandalone { uint32_t w[5]; MXStandaloneWords(dev, w); return [port writeQuads:w count:5 at:[self section:7]] || [self fail:@"cannot write the standalone settings"]; }
+- (BOOL)sendApplication { uint32_t w[4]; MXApplicationWords(dev, w); return [port writeQuads:w count:4 at:[self section:8]] || [self fail:@"cannot write the application settings" resend:@"application"]; }
+- (BOOL)sendStandalone { uint32_t w[5]; MXStandaloneWords(dev, w); return [port writeQuads:w count:5 at:[self section:7]] || [self fail:@"cannot write the standalone settings" resend:@"standalone"]; }
 - (void)aimMixer { uint16_t c[kMXMixerOutputs][kMXMixerInputs]; MXMixerCoefficients(dev, c); for (int i = 0; i < 288; i++) target[i] = c[i / 18][i % 18]; }
-- (BOOL)mixerStep { if (_failure || !memcmp(now, target, sizeof now)) return NO; for (int i = 0; i < 288; i++) now[i] = MXCoefficientStep(now[i], target[i]); if (![port writeQuads:now count:288 at:[self section:2] + 4]) return [self fail:@"cannot write the mixer levels"]; return memcmp(now, target, sizeof now) != 0; }
-- (BOOL)sendEverything { if (_failure) return NO; [self aimMixer]; return [self sendRouter] && [self sendApplication] && [self sendStandalone]; }
+- (BOOL)mixerStep { if (_failure || !memcmp(now, target, sizeof now)) return NO; uint32_t next[288]; for (int i = 0; i < 288; i++) next[i] = MXCoefficientStep(now[i], target[i]); if (![port writeQuads:next count:288 at:[self section:2] + 4]) return port.busy || [self fail:@"cannot write the mixer levels"]; memcpy(now, next, sizeof now); return memcmp(now, target, sizeof now) != 0; }
+- (BOOL)sendEverything { if (_failure) return NO; [self aimMixer]; [self sendRouter]; if (!_failure) [self sendApplication]; if (!_failure) [self sendStandalone]; return !_failure; }
 - (void)settingChanged:(NSString *)k { if (_failure) return; BOOL (^starts)(NSArray *) = ^BOOL(NSArray *a) { for (NSString *p in a) if ([k hasPrefix:p]) return YES; return NO; };
     if (starts(@[@"outputRoutingPair", @"activeInputs", @"activeSoftwareReturns", @"inputChannelOrdering", @"mixerSource"])) [self sendRouter];
-    else if ([k isEqualToString:@"opticalPortBMode"]) { if ([self sendApplication]) [self sendRouter]; }
+    else if ([k isEqualToString:@"opticalPortBMode"]) { [self sendApplication]; if (!_failure) [self sendRouter]; }
     else if (starts(@[@"masterVolumeKnob", @"standaloneConverterMode", @"standaloneOpticalPortBMode"])) [self sendApplication];
     else if (starts(@[@"standaloneSampleRate", @"standaloneSMUXMode", @"standaloneSyncSource"])) [self sendStandalone];
     else if (starts(@[@"level", @"mute", @"solo", @"pan", @"aux"])) [self aimMixer]; }

@@ -21,6 +21,7 @@ MXSyncState MXReadSync(const uint32_t ext[4], uint32_t globalStatus, int smuxMod
 // The card as seen by the link: the real one, or a simulated one in the tests.
 @protocol MXCardPort
 - (BOOL)readQuads:(uint32_t *)q count:(int)n at:(uint32_t)address; - (BOOL)writeQuads:(const uint32_t *)q count:(int)n at:(uint32_t)address;
+- (BOOL)busy; // the last access was turned away because another program had the card open: worth trying again
 - (BOOL)rebuildStreams:(NSArray<NSData *> *)configs; // hands the 3 stream configurations to the driver
 @end
 // Keeps the card equal to the settings, in the original's order: router, application and standalone words at the start, then only what changes.
