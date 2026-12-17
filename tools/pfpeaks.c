@@ -1,3 +1,4 @@
+// WARNING: when this exits, the driver restarts its audio engine and players fall silent (see NOTE.md). Not while music plays.
 // pfpeaks: READ-ONLY, about 10 s. Lock register before, once a second and after; peak words of the first 40 router entries 5 times a second.
 // Stops at once on a read error or if the card was locked and loses the lock. There is no write call in this file.
 #include <CoreAudio/CoreAudio.h>

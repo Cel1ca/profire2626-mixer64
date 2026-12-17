@@ -1,3 +1,4 @@
+// WARNING: when this exits, the driver restarts its audio engine and players fall silent (see NOTE.md). Not while music plays.
 // pfmixpeaks: READ-ONLY, 3 s. As pfpeaks, for the table written by the panel at 44.1 and 48 kHz: mixer inputs at entries 52-69, main mix at 70 and 71.
 // Stops at once on a read error or if the card was locked and loses the lock. There is no write call in this file.
 #include <CoreAudio/CoreAudio.h>

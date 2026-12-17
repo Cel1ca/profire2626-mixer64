@@ -1,3 +1,4 @@
+// WARNING: when this exits, the driver restarts its audio engine and players fall silent (see NOTE.md). Not while music plays.
 // pfread: READ-ONLY dump of the ProFire 2626's DICE registers (never writes to the device)
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
