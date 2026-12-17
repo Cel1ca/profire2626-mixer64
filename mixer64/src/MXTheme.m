@@ -31,7 +31,7 @@ static NSColor *textColor(int style) { return style & MXStyleDisabled ? MXWhite(
 }
 - (NSAttributedString *)themeControlTitleAttributedString { return [self mxFont:NSFont.controlThemeFont color:MXWhite(255) center:NO]; }
 - (NSAttributedString *)themeSmallTextAttributedStringWithStyle:(int)s { return [self mxFont:NSFont.tinyThemeFont color:textColor(s) center:YES]; }
-- (NSAttributedString *)themeMenuTextAttributedStringWithStyle:(int)s { return [self mxFont:NSFont.controlThemeFont color:textColor(s) center:YES]; }
+- (NSAttributedString *)themeMenuTextAttributedStringWithStyle:(int)s { return [self mxFont:s & MXStyleMenuInvalid ? [NSFontManager.sharedFontManager convertFont:NSFont.controlThemeFont toHaveTrait:NSItalicFontMask] : NSFont.controlThemeFont color:textColor(s) center:YES]; }
 - (NSAttributedString *)themePopUpLabelAttributedStringWithStyle:(int)s { return [self mxFont:NSFont.controlThemeFont color:textColor(s) center:YES]; }
 - (NSAttributedString *)themeSectionHeaderAttributedString {
     return [[NSAttributedString alloc] initWithString:[self themeCommonTransform] attributes:@{NSFontAttributeName: NSFont.sectionHeadingThemeFont, NSForegroundColorAttributeName: MXWhite(255), NSUnderlineStyleAttributeName: @1}];

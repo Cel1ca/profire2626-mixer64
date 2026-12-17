@@ -13,4 +13,4 @@ for i,x in enumerate(o):
         if c=='NSNibBindingConnector': 
             op=d(x.get('NSOptions')); ex=[cn(v)+':'+str(d(v))[:40] for v in op.get('NS.objects',[])] if isinstance(op,dict) else ''
             print('BIND',cn(x['NSSource']),x['NSSource'].data if isinstance(x['NSSource'],U) else '', d(x['NSBinding']),'->',cn(x['NSDestination']),x['NSDestination'].data,d(x['NSKeyPath']),ex)
-        elif c in('NSNibOutletConnector','NSNibControlConnector','NSNibConnector'): print(c[5:9],cn(x['NSSource']),x['NSSource'].data,d(x['NSLabel']),'->',cn(x['NSDestination']),x['NSDestination'].data)
+        elif 'NSDestination' in x and 'NSSource' in x and c in('NSNibOutletConnector','NSNibControlConnector','NSNibConnector'): print(c[5:9],cn(x['NSSource']),x['NSSource'].data,d(x.get('NSLabel')),'->',cn(x['NSDestination']),x['NSDestination'].data)

@@ -69,7 +69,7 @@ static const float kMeterDB[7] = {-64, -50, -30, -20, -10, -3, 0}, kFaderDB[8] =
     return [super initWithCoder:d];
 }
 @end
-// Box is 21 px high in screenshots of the original (17 in the nib).
+// Box is 21 px high: -[MXChannelStripController awakeFromNib] sets 0x41a80000 over the 17 px of the nib.
 @interface MXStaticChannelLabelTextField : MXChannelLabelTextField @end
 @implementation MXStaticChannelLabelTextField - (void)mouseDown:(NSEvent *)e {} @end
 
@@ -121,8 +121,27 @@ static const float kMeterDB[7] = {-64, -50, -30, -20, -10, -3, 0}, kFaderDB[8] =
 #pragma mark knobs and faders
 @interface MXLinkedSliderView : NSSlider
 @property (nonatomic, weak) IBOutlet MXLinkedSliderView *fLinkedSlider;
+@property (nonatomic) BOOL linkActive;
+- (void)resetLinkOffset; - (void)updateToolTip; - (void)mxUserSetValue:(double)v;
 @end
-@implementation MXLinkedSliderView @end
+// Linked pairs keep their distance: linkOffset = own value - partner value, taken when the link goes on.
+@implementation MXLinkedSliderView { BOOL linkActive; double linkOffset; }
+- (void)resetLinkOffset { linkOffset = 0; }
+- (BOOL)linkActive { return linkActive; }
+- (void)setLinkActive:(BOOL)b { linkActive = b; linkOffset = b && self.fLinkedSlider ? self.doubleValue - self.fLinkedSlider.doubleValue : 0; }
+- (void)setNilValueForKey:(NSString *)k { if ([k isEqualToString:@"linkActive"]) self.linkActive = NO; else [super setNilValueForKey:k]; }
+- (void)setDoubleValue:(double)v { [super setDoubleValue:v]; [self updateToolTip]; }
+- (void)setObjectValue:(id)v { [super setObjectValue:v]; [self updateToolTip]; }
+- (void)updateToolTip {}
+- (void)mxSend { [self sendAction:self.action to:self.target]; }
+// A value set by the user: also moves the linked partner. The original does it in every setter; values
+// coming from the settings already carry both sides, so here only the mouse does.
+- (void)mxUserSetValue:(double)v {
+    self.doubleValue = v; self.needsDisplay = YES; [self mxSend]; if (!linkActive) return;
+    MXLinkedSliderView *p = self.fLinkedSlider; if (!p) return;
+    p.doubleValue = MAX(p.minValue, MIN(p.maxValue, v - linkOffset)); p.needsDisplay = YES; [p mxSend];
+}
+@end
 @interface MXKnobCell : NSSliderCell @end
 @implementation MXKnobCell
 - (BOOL)mxDual { return NO; }
@@ -154,13 +173,31 @@ static const float kMeterDB[7] = {-64, -50, -30, -20, -10, -3, 0}, kFaderDB[8] =
 - (instancetype)initWithCoder:(NSCoder *)d { if ((self = [super initWithCoder:d])) { NSRect f = self.frame; f.size = NSMakeSize(36, 36); self.frame = f; } return self; }
 FLIP(NO)
 - (void)drawRect:(NSRect)r { [self.cell drawWithFrame:self.bounds inView:self]; }
+- (void)updateToolTip { self.toolTip = [NSString stringWithFormat:@"%+d", self.intValue]; }
+- (int)mxZero { return 0; }
+- (void)mxReset { if (self.intValue != [self mxZero]) [self mxUserSetValue:[self mxZero]]; }
+- (int)mxDivisor { return 2; }
+// Drag up/right to increase; default MXKnobViewTrackAxis 1 = vertical only, 2 = horizontal only, else both added.
+- (void)mouseDown:(NSEvent *)e {
+    if (!self.isEnabled) return; NSPoint s = e.locationInWindow, q = [self convertPoint:s fromView:nil]; CGFloat R = [NSImage themeImageNamed:@"pan-knob-unadorned.png"].size.width * .5;
+    if (hypot(q.x - R, q.y - (self.bounds.size.height - R)) > R) return;
+    if (e.modifierFlags & NSEventModifierFlagOption) { [self mxReset]; return; }
+    NSInteger axis = [NSUserDefaults.standardUserDefaults integerForKey:@"MXKnobViewTrackAxis"]; int start = self.intValue;
+    for (;;) {
+        NSEvent *n = [self.window nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged]; if (!n) return;
+        if (n.type == NSEventTypeLeftMouseUp) { if (n.clickCount == 2) [self mxReset]; return; }
+        NSPoint p = n.locationInWindow; int dx = axis == 1 ? 0 : (int)(p.x - s.x), dy = axis == 2 ? 0 : (int)(p.y - s.y);
+        int v = start + (dx + dy) / (n.modifierFlags & NSEventModifierFlagControl ? 5 : [self mxDivisor]); v = MAX((int)self.minValue, MIN((int)self.maxValue, v));
+        if (v != self.intValue) [self mxUserSetValue:v];
+    }
+}
 @end
 @interface MXPanKnobView : MXKnobView @end
-@implementation MXPanKnobView @end
+@implementation MXPanKnobView - (int)mxDivisor { return 1; } - (int)mxZero { return (self.minValue + self.maxValue) * .5; } @end
 @interface MXAuxKnobView : MXKnobView @end
 @implementation MXAuxKnobView @end
 
-@interface MXSliderView : MXLinkedSliderView { CGFloat above; } - (CGFloat)faderTopY; @end
+@interface MXSliderView : MXLinkedSliderView { CGFloat above; BOOL onKnob; } - (CGFloat)faderTopY; @end
 @interface MXSliderCell : NSSliderCell @end
 @implementation MXSliderView
 - (instancetype)initWithCoder:(NSCoder *)d { if ((self = [super initWithCoder:d])) above = [d decodeFloatForKey:@"MXHeightAboveUnity"]; return self; }
@@ -177,6 +214,28 @@ FLIP(YES)
     t.size.width = .5; t.origin.x += .5; line = [NSBezierPath bezierPathWithRect:t]; [(self.isEnabled ? MXWhite(0) : NSColor.darkGrayColor) set]; for (int i = 0; i < 3; i++) [line fill];
     NSImage *k = [NSImage themeImageNamed:@"fadercap.png"]; CGFloat y = MAX(0, MIN(self.mxRange, [self faderTopY]));
     MXComposite(k, NSMakePoint((self.bounds.size.width - k.size.width) * .5, y + k.size.height), self.isEnabled ? 1 : .55);
+}
+- (void)updateToolTip { double v = self.floatValue; self.toolTip = v <= self.minValue ? @"-\u221e" : [NSString stringWithFormat:@"%s%.2g dB", v > 0 ? "+" : "", v]; }
+// Inverse of faderTopY.
+- (double)mxValueAt:(CGFloat)y {
+    double v; if (y < above) v = self.maxValue - (pow(10, log10(fabs(self.maxValue)) * y / above) - 1);
+    else v = -(pow(10, log10(fabs(self.minValue)) * (y - above) / (self.mxRange - above)) - 1);
+    return MAX(self.minValue, MIN(self.maxValue, v));
+}
+- (void)mxReset { [self mxUserSetValue:0]; if (self.linkActive) { [self resetLinkOffset]; [self.fLinkedSlider resetLinkOffset]; [self.fLinkedSlider mxUserSetValue:0]; } }
+- (void)mouseDown:(NSEvent *)e {
+    if (!self.isEnabled) return;
+    if (e.modifierFlags & NSEventModifierFlagOption) { [self mxReset]; return; }
+    if (e.modifierFlags & NSEventModifierFlagControl && self.linkActive) { [self resetLinkOffset]; [self.fLinkedSlider resetLinkOffset]; [self mxUserSetValue:self.doubleValue]; return; }
+    BOOL before = onKnob; NSPoint p = [self convertPoint:e.locationInWindow fromView:nil]; NSImage *k = [NSImage themeImageNamed:@"fadercap.png"]; CGFloat range = self.mxRange, top = MAX(0, MIN(range, [self faderTopY]));
+    onKnob = NSPointInRect(p, NSMakeRect((self.bounds.size.width - k.size.width) * .5, top, k.size.width, k.size.height));
+    if (!onKnob) [self mxUserSetValue:[self mxValueAt:MAX(0, MIN(range, p.y - k.size.height * .5))]];
+    CGFloat y0 = e.locationInWindow.y; top = [self faderTopY]; if (range == 0) return;
+    for (;;) {
+        NSEvent *n = [self.window nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged]; if (!n) return;
+        if (n.type == NSEventTypeLeftMouseUp) { if (n.clickCount >= 2 && before) [self mxReset]; return; }
+        CGFloat y = MAX(0, MIN(range, top - (n.locationInWindow.y - y0))); if (y != [self faderTopY]) [self mxUserSetValue:[self mxValueAt:y]];
+    }
 }
 @end
 @implementation MXSliderCell @end
@@ -230,12 +289,13 @@ static void dbLabel(int i, float db, CGFloat right, CGFloat y, BOOL bg) {
     if (b.mxImage) { MXComposite(b.mxImage, f.origin, 1); return; }
     [e drawVariant:@"base" inRect:f inView:v alpha:self.isEnabled ? 1 : .33];
     if (self.numberOfItems <= 0) return;
-    NSAttributedString *t = [self.selectedItem.title ?: @"" themeMenuTextAttributedStringWithStyle:self.isEnabled ? 0 : MXStyleDisabled]; NSSize z = t.size;
+    NSAttributedString *t = [self.selectedItem.title ?: @"" themeMenuTextAttributedStringWithStyle:b.selectionIsInvalid ? 12 : self.isEnabled ? 0 : MXStyleDisabled]; NSSize z = t.size;
     [t drawAtPoint:NSMakePoint(NSMidX(f) - z.width / 2, NSMidY(f) - z.height / 2)];
 }
 @end
 @implementation MXMenuButton
 FLIP(NO)
+- (void)setSelectionIsInvalid:(BOOL)b { if (_selectionIsInvalid != b) { _selectionIsInvalid = b; self.needsDisplay = YES; } }
 - (void)setMxImage:(NSImage *)i { _mxImage = i; if (i) { NSRect f = self.frame; f.size = i.size; self.frame = f; } [self setNeedsDisplay:YES]; }
 - (void)awakeFromNib {
     [super awakeFromNib]; NSPopUpButtonCell *o = self.cell; if ([o isKindOfClass:MXPopUpButtonCell.class]) return;
@@ -263,4 +323,9 @@ FLIP(YES)
         [s drawAtPoint:NSMakePoint(NSMidX(r) - s.size.width / 2, 8)]; left += lw + 25; i++;
     }
 }
+- (NSTabViewItem *)tabViewItemAtPoint:(NSPoint)p {
+    CGFloat left = 0; if (p.y < 2 || p.y > 33) return nil;
+    for (NSTabViewItem *t in self.tabViewItems) { CGFloat w = [t.label themeTabLabelAttributedStringWithStyle:3].size.width + 24; if (p.x >= left && p.x < left + w) return t; left += w + 1; } return nil;
+}
+- (void)mouseDown:(NSEvent *)ev { NSTabViewItem *t = [self tabViewItemAtPoint:[self convertPoint:ev.locationInWindow fromView:nil]]; if (t && t != self.selectedTabViewItem) { [self selectTabViewItem:t]; self.needsDisplay = YES; } }
 @end

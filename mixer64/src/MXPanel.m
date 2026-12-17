@@ -1,0 +1,226 @@
+// Settings model, Router / Settings / About pages, channel order blocks and the device window.
+// Rebuilt from the i386 panel 1.1.4 (see NOTE.md). Nothing here talks to the card.
+#import "MXPanel.h"
+#import <sys/sysctl.h>
+BOOL MXResolveOutlet(Class cls, SEL c);
+static void *kCtx = &kCtx;
+NSArray *MXSourceKeys(void) { return @[@"sampleRate", @"opticalPortBMode", @"activeInputsAnalog", @"activeInputsCoaxSPDIF", @"activeInputsOpticalPortA", @"activeInputsOpticalPortB", @"activeSoftwareReturns"]; }
+static void touch(id o, NSArray *keys) { for (NSString *k in keys) { [o willChangeValueForKey:k]; [o didChangeValueForKey:k]; } }
+static NSString *loc(NSString *k) { return [MXResourceBundle localizedStringForKey:k value:@"" table:nil]; }
+
+#pragma mark model
+@implementation MXDevice
+- (instancetype)initWithModel:(NSString *)n {
+    if (!(self = [super init])) return nil; NSString *(^path)(NSString *) = ^(NSString *f) { return [MXResourceBundle pathForResource:f ofType:@"plist" inDirectory:@"Devices"]; };
+    _constants = [NSDictionary dictionaryWithContentsOfFile:path(n)]; NSDictionary *f = [NSDictionary dictionaryWithContentsOfFile:path([n stringByAppendingString:@" factory settings"])];
+    if (!_constants || !f) return nil; _settings = CFBridgingRelease(CFPropertyListCreateDeepCopy(NULL, (CFPropertyListRef)f, kCFPropertyListMutableContainers)); return self;
+}
+- (NSMutableDictionary *)general { return self.settings[@"generalSettings"]; }
+- (id)valueForUndefinedKey:(NSString *)k { return self.constants[k]; }
+// Source pairs: 0 none, 1-4 analog, 5-8 ADAT A, 9-12 ADAT B, 13 coax, 14 S/PDIF on port B, 15-27 software returns, 28-34 Aux, 35 mixer.
+- (BOOL)isValidMixPointPair:(int)i {
+    NSDictionary *g = self.general; int rate = [g[@"sampleRate"] intValue], sw = [g[@"activeSoftwareReturns"] intValue]; BOOL r96 = rate <= 96000, r48 = rate <= 48000, b = [g[@"activeInputsOpticalPortB"] boolValue], spdif = [g[@"opticalPortBMode"] boolValue];
+    BOOL (^adat)(int) = ^BOOL(int k) { return k == 0 || (k == 1 ? r96 : r48); };
+    if (i < 0 || i > 35) return NO; if (i == 0) return YES;
+    if (i <= 4) return [g[@"activeInputsAnalog"] boolValue];
+    if (i <= 8) return [g[@"activeInputsOpticalPortA"] boolValue] && adat(i - 5);
+    if (i <= 12) return b && !spdif && adat(i - 9);
+    if (i == 13) return [g[@"activeInputsCoaxSPDIF"] boolValue];
+    if (i == 14) return b && spdif;
+    if (i <= 27) { int k = i - 15; return k == 0 || (sw > 2 * k && (k < 7 || (k < 9 ? r96 : r48))); }
+    return i == 28 || i == 35 || r96;
+}
+@end
+@interface MXDisplayNameForSampleRateTransformer : NSValueTransformer @end
+@implementation MXDisplayNameForSampleRateTransformer
++ (BOOL)allowsReverseTransformation { return YES; }
+- (id)map:(id)v with:(id (^)(id))f { if (![v isKindOfClass:NSArray.class]) return v ? f(v) : nil; NSMutableArray *a = [NSMutableArray array]; for (id x in v) [a addObject:f(x)]; return a; }
+- (id)transformedValue:(id)v { return [self map:v with:^id(id x) { int r = [x intValue], d = r % 1000 / 100; return d ? [NSString stringWithFormat:@"%d.%d kHz", r / 1000, d] : [NSString stringWithFormat:@"%d kHz", r / 1000]; }]; }
+- (id)reverseTransformedValue:(id)v { return [self map:v with:^id(id x) { return @((int)lround([x doubleValue] * 1000)); }]; }
+@end
+
+#pragma mark channel order
+@class MXChannelReorderingView;
+@interface MXChannelBlockView : NSView { @public NSTextField *text; NSImageView *icon; } @property (nonatomic, weak) MXChannelReorderingView *owner; @property (nonatomic, copy) NSString *label; @property (nonatomic) int portIndex, channelCount; @end
+@interface MXChannelReorderingView : NSView { NSMutableArray<MXChannelBlockView *> *blocks; MXChannelBlockView *dragged; CGFloat lastX; id order; NSString *orderPath; }
+- (void)startDragging:(MXChannelBlockView *)b;
+@end
+@implementation MXChannelBlockView
+- (instancetype)initWithFrame:(NSRect)r {
+    if (!(self = [super initWithFrame:r])) return nil; CGFloat cx = NSMidX(self.bounds), cy = NSMidY(self.bounds);
+    text = [[NSTextField alloc] initWithFrame:NSMakeRect(0, cy - 21 + 34, r.size.width, 42)]; text.alignment = NSTextAlignmentCenter; text.editable = text.selectable = text.drawsBackground = text.bordered = NO; text.enabled = NO; text.textColor = NSColor.whiteColor; text.font = NSFont.controlThemeFont;
+    icon = [[NSImageView alloc] initWithFrame:NSMakeRect(cx - 34, 14, 68, 68)]; icon.enabled = NO; [self addSubview:text]; [self addSubview:icon]; return self;
+}
+- (void)drawRect:(NSRect)x { int g[3] = {27, 117, 51}; for (int i = 0; i < 3; i++) { [MXWhite(g[i]) set]; [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, i, i) xRadius:12 yRadius:12] fill]; } }
+- (NSView *)hitTest:(NSPoint)p { return NSPointInRect(p, self.frame) ? self : nil; }
+- (void)setChannelCount:(int)n { _channelCount = n; icon.animator.alphaValue = n ? 1 : .4; }
+- (void)mouseDown:(NSEvent *)e { [self.owner startDragging:self]; }
+@end
+@implementation MXChannelReorderingView
+- (CGFloat)gap { return blocks.count ? (self.bounds.size.width - 118. * blocks.count) / blocks.count : 0; }
+- (void)tile:(BOOL)animate { CGFloat x = 33, g = [self gap]; for (MXChannelBlockView *b in blocks) { NSPoint p = NSMakePoint(x, 0); if (b != dragged) { if (animate) [b.animator setFrameOrigin:p]; else [b setFrameOrigin:p]; } x += 118 + g; } self.needsDisplay = YES; }
+- (void)retext { int c = 1; for (MXChannelBlockView *b in blocks) { int n = b.channelCount; NSString *s = n > 0 ? [NSString stringWithFormat:@"%@\nch. %d - %d", b.label, c, c + n - 1] : [NSString stringWithFormat:@"%@\ndisabled", b.label]; c += n; b->text.attributedStringValue = [s themePopUpLabelAttributedStringWithStyle:n ? 0 : MXStyleDisabled]; } }
+- (void)setBlockDescriptions:(NSArray *)a {
+    for (NSView *b in blocks) [b removeFromSuperview]; blocks = [NSMutableArray array];
+    for (NSDictionary *d in a) { MXChannelBlockView *b = [[MXChannelBlockView alloc] initWithFrame:NSMakeRect(0, 0, 118, 118)]; b.owner = self; b.label = d[@"label"]; b.portIndex = [d[@"portIndex"] intValue]; b->icon.image = [MXResourceBundle imageForResource:d[@"icon"]]; b.channelCount = [d[@"channelCount"] intValue]; [blocks addObject:b]; [self addSubview:b]; }
+    [self retext]; [self tile:NO];
+}
+- (void)setChannelCount:(int)n forPortIndex:(int)p { for (MXChannelBlockView *b in blocks) if (b.portIndex == p) b.channelCount = n; [self retext]; }
+- (void)bindOrder:(id)o path:(NSString *)p { order = o; orderPath = p; [o addObserver:self forKeyPath:p options:NSKeyValueObservingOptionInitial context:kCtx]; }
+- (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)ch context:(void *)c {
+    if (c != kCtx) { [super observeValueForKeyPath:k ofObject:o change:ch context:c]; return; } NSArray *a = [order valueForKeyPath:orderPath];
+    if ([a isKindOfClass:NSArray.class]) [blocks sortUsingComparator:^NSComparisonResult(MXChannelBlockView *x, MXChannelBlockView *y) { return [@([a indexOfObject:@(x.portIndex)]) compare:@([a indexOfObject:@(y.portIndex)])]; }]; [self retext]; [self tile:NO];
+}
+- (void)startDragging:(MXChannelBlockView *)b {
+    [b removeFromSuperview]; [self addSubview:b]; dragged = b; lastX = NSApp.currentEvent.locationInWindow.x; NSArray *was = blocks.copy;
+    for (;;) {
+        NSEvent *e = [self.window nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged]; if (!e || e.type == NSEventTypeLeftMouseUp) break;
+        CGFloat x = e.locationInWindow.x; NSRect f = b.frame; f.origin.x = MAX(0, MIN(self.bounds.size.width - 118, f.origin.x + x - lastX)); lastX = x; b.frame = f;
+        int n = (int)blocks.count, to = MAX(0, MIN(n - 1, (int)([self convertPoint:e.locationInWindow fromView:nil].x / (self.bounds.size.width / n)))), from = (int)[blocks indexOfObject:b];
+        if (to != from) { [blocks exchangeObjectAtIndex:to withObjectAtIndex:from]; [self retext]; [self tile:YES]; }
+    }
+    dragged = nil; [self tile:YES]; if ([was isEqual:blocks] || !order) return;
+    NSMutableArray *a = [NSMutableArray array]; for (MXChannelBlockView *v in blocks) [a addObject:@(v.portIndex)]; [order setValue:a forKeyPath:orderPath];
+}
+- (void)drawRect:(NSRect)r {
+    CGFloat x = 33, g = [self gap];
+    for (int i = 0; i < (int)blocks.count; i++, x += 118 + g) {
+        [MXWhite(86) set]; NSRectFill(NSMakeRect(x - 22.5, 59, 1, 39)); NSRectFill(NSMakeRect(x - 22.5, 58, 22, 1));
+        NSRect n = NSMakeRect(x - 33, 97, 21, 21); MXGroupBackground(n, 4); NSAttributedString *t = [[NSString stringWithFormat:@"%u", i + 1] themeControlTitleAttributedString];
+        [t drawAtPoint:NSMakePoint(NSMidX(n) - t.size.width * .5, NSMidY(n) - t.size.height * .5)]; MXGroupBackground(NSMakeRect(x, 0, 118, 118), 12);
+    }
+}
+@end
+
+#pragma mark router
+@interface MXMenuButton : NSPopUpButton @property (nonatomic) BOOL selectionIsInvalid; @end
+@interface MXRouterController : MXTabItemController @end
+@implementation MXRouterController
+- (int)sampleRate { return [self.device.general[@"sampleRate"] intValue]; }
+- (BOOL)isPortBSPDIF { return [self.device.general[@"opticalPortBMode"] intValue] > 0; }
+- (id)subtextForADATPopUp34 { return self.sampleRate > 96000 ? @"not available above 96 kHz" : @""; }
+- (id)subtextForADATPopUp5678 { return self.sampleRate > 48000 ? @"not available above 48 kHz" : @""; }
+- (BOOL)enableADAT34 { return self.sampleRate <= 96000; }
+- (BOOL)enableADAT5678 { return self.sampleRate <= 48000; }
+- (NSArray *)popups { NSMutableArray *a = [NSMutableArray array]; for (NSString *k in MXOutlets(self)) if ([k hasSuffix:@"PopUpButton"]) [a addObject:MXOutlets(self)[k]]; return a; }
+- (NSMenu *)routerSourcesMenu {
+    NSMenu *m = [[NSMenu alloc] initWithTitle:@"Router Sources"]; m.autoenablesItems = NO; NSArray *a = self.device.constants[@"routerSourcePairs"]; __block int tag = 0;
+    void (^add)(NSString *) = ^(NSString *t) { NSMenuItem *i = [m addItemWithTitle:t action:@selector(adjustMenuButtonValidity:) keyEquivalent:@""]; i.target = self; i.tag = tag; i.enabled = [self.device isValidMixPointPair:tag]; tag++; };
+    add(@"Not Assigned"); [m addItem:NSMenuItem.separatorItem];
+    for (NSDictionary *d in a) { NSString *p = d[@"port"]; int n = [d[@"count"] intValue];
+        for (int i = 0; i < n; i++) add(n == 1 ? p : [p isEqualToString:@"Aux Send"] ? [NSString stringWithFormat:@"%@ %d", p, i + 1] : [NSString stringWithFormat:@"%@ %d/%d", p, 2 * i + 1, 2 * i + 2]);
+        if ([d[@"separator"] boolValue] && d != a.lastObject) [m addItem:NSMenuItem.separatorItem]; }
+    return m;
+}
+- (IBAction)adjustMenuButtonValidity:(id)x { for (MXMenuButton *b in [self popups]) b.selectionIsInvalid = ![self.device isValidMixPointPair:(int)b.selectedTag]; }
+- (void)resetMenus { NSMenu *m = [self routerSourcesMenu]; for (MXMenuButton *b in [self popups]) { NSDictionary *i = [b infoForBinding:@"selectedTag"]; id v = [i[NSObservedObjectKey] valueForKeyPath:i[NSObservedKeyPathKey]]; b.menu = [m copy]; if ([v isKindOfClass:NSNumber.class]) [b selectItemWithTag:[v integerValue]]; } [self adjustMenuButtonValidity:nil]; }
+- (void)refresh {
+    BOOL spdif = self.isPortBSPDIF; NSDictionary *o = MXOutlets(self), *g = self.device.general;
+    for (NSString *k in o) { if ([k hasPrefix:@"fSPDIFPortB"]) [o[k] setHidden:!spdif]; else if ([k hasPrefix:@"fADATOutB"]) [o[k] setHidden:spdif]; }
+    [self resetMenus]; touch(self, @[@"subtextForADATPopUp34", @"subtextForADATPopUp5678", @"enableADAT34", @"enableADAT5678"]);
+    // the last active input cannot be switched off
+    NSDictionary *in = @{@"fActiveInputAnalog": @"activeInputsAnalog", @"fActiveInputOpticalA": @"activeInputsOpticalPortA", @"fActiveInputOpticalB": @"activeInputsOpticalPortB", @"fActiveInputSPDIF": @"activeInputsCoaxSPDIF"}; int n = 0; for (NSString *k in in) n += [g[in[k]] boolValue];
+    for (NSString *k in in) [o[k] setEnabled:n > 1 || ![g[in[k]] boolValue]];
+    int r = self.sampleRate, adat = r > 96000 ? 2 : r > 48000 ? 4 : 8; MXChannelReorderingView *v = o[@"fChannelReorderingView"];
+    [v setChannelCount:[g[@"activeInputsAnalog"] boolValue] ? 8 : 0 forPortIndex:0]; [v setChannelCount:[g[@"activeInputsCoaxSPDIF"] boolValue] ? 2 : 0 forPortIndex:3];
+    [v setChannelCount:[g[@"activeInputsOpticalPortA"] boolValue] ? adat : 0 forPortIndex:1]; [v setChannelCount:[g[@"activeInputsOpticalPortB"] boolValue] ? (spdif ? 2 : adat) : 0 forPortIndex:2];
+}
+- (void)loadDevice:(MXDevice *)d {
+    [super loadDevice:d]; MXChannelReorderingView *v = MXOutlets(self)[@"fChannelReorderingView"]; [v setBlockDescriptions:d.constants[@"reorderableChannelBlocks"]]; [v bindOrder:d.general path:@"inputChannelOrdering"];
+    for (NSString *k in MXSourceKeys()) [d.general addObserver:self forKeyPath:k options:0 context:kCtx]; [self refresh];
+}
+- (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)ch context:(void *)c { if (c == kCtx) [self refresh]; else [super observeValueForKeyPath:k ofObject:o change:ch context:c]; }
+@end
+
+#pragma mark settings
+@interface MXHardwareSettingsController : MXTabItemController @end
+@implementation MXHardwareSettingsController { BOOL busy; }
+static NSString *const kVol[4] = {@"1_2", @"3_4", @"5_6", @"7_8"}, *const kVolOutlet[4] = {@"12", @"34", @"56", @"78"};
+- (int)g:(NSString *)k { return [self.device.general[k] intValue]; }
+- (BOOL)syncSourceIsADAT { int s = [self g:@"syncSource"]; return s == 5 || (s == 6 && [self g:@"opticalPortBMode"] == 0); }
+- (BOOL)sampleRateMenuEnabled { return [self g:@"syncSource"] == 12; }
+- (BOOL)standaloneSampleRatesVisible { return [self g:@"standaloneSyncSource"] == 12; }
+- (BOOL)standaloneADATModesVisible { int s = [self g:@"standaloneSyncSource"]; return s == 5 || (s == 6 && [self g:@"standaloneOpticalPortBMode"] == 0); }
+- (BOOL)autoStandaloneRate { int s = [self g:@"standaloneSyncSource"]; return s == 0 || s == 7; }
+- (int)standaloneSampleRate { if ([self standaloneSampleRatesVisible]) return [self g:@"standaloneSampleRate"]; int m = [self g:@"standaloneSMUXMode"]; return m == 2 ? 176400 : m == 1 ? 88200 : m == 0 ? 44100 : 0; }
+- (BOOL)standalonePortBEnablesSPDIF { int r = self.standaloneSampleRate; return (r >= 32000 && r <= 96000) || self.autoStandaloneRate; }
+- (BOOL)standalonePortBEnablesADAT { return self.standaloneSampleRate >= 88200 || self.autoStandaloneRate; }
+- (NSButton *)knob:(int)i { return MXOutlets(self)[[@"fMasterVolumeControl" stringByAppendingString:kVolOutlet[i]]]; }
+- (NSString *)knobKey:(int)i { return [@"masterVolumeKnobAnalogOut" stringByAppendingString:kVol[i]]; }
+- (void)refresh {
+    if (busy) return; busy = YES; NSMutableDictionary *g = self.device.general; int b = [self g:@"standaloneOpticalPortBMode"];
+    if (b == 1 && ![self standalonePortBEnablesSPDIF]) [g setValue:@0 forKey:@"standaloneOpticalPortBMode"];
+    if (b == 0 && ![self standalonePortBEnablesADAT]) [g setValue:@1 forKey:@"standaloneOpticalPortBMode"];
+    touch(self, @[@"syncSourceIsADAT", @"sampleRateMenuEnabled", @"standaloneSampleRatesVisible", @"standaloneADATModesVisible", @"standalonePortBEnablesSPDIF", @"standalonePortBEnablesADAT"]);
+    for (int i = 0; i < 4; i++) [self knob:i].state = [self g:[self knobKey:i]] != 0; busy = NO;
+}
+- (void)loadDevice:(MXDevice *)d {
+    [super loadDevice:d]; [self refresh]; NSMutableArray *k = [@[@"sampleRate", @"syncSource", @"opticalPortBMode", @"standaloneOpticalPortBMode", @"standaloneSampleRate", @"standaloneSyncSource", @"standaloneSMUXMode"] mutableCopy]; for (int i = 0; i < 4; i++) [k addObject:[self knobKey:i]];
+    for (NSString *s in k) [d.general addObserver:self forKeyPath:s options:0 context:kCtx];
+}
+- (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)ch context:(void *)c { if (c == kCtx) [self refresh]; else [super observeValueForKeyPath:k ofObject:o change:ch context:c]; }
+// Taking a pair off the master knob sends full level to the speakers: the original asks first, Cancel by default.
+- (IBAction)masterVolumeCheckboxClicked:(NSButton *)b {
+    int i = 0; while (i < 4 && [self knob:i] != b) i++; if (i == 4) return; NSString *key = [self knobKey:i], *out = [kVol[i] stringByReplacingOccurrencesOfString:@"_" withString:@"/"]; BOOL on = b.state == NSControlStateValueOn;
+    if (on || [NSUserDefaults.standardUserDefaults boolForKey:@"doNotShowMasterVolumeWarningAgain"]) { [self.device.general setValue:@(on) forKey:key]; return; }
+    [self refresh]; NSAlert *a = [NSAlert new]; a.messageText = [NSString stringWithFormat:loc(@"MasterVolumeWarningTitle"), out]; a.informativeText = [NSString stringWithFormat:loc(@"MasterVolumeWarningText"), out, out, self.device.constants[@"displayName"]];
+    [a addButtonWithTitle:loc(@"MasterVolumeWarningCancel")]; [a addButtonWithTitle:loc(@"MasterVolumeWarningDisable")];
+    [a beginSheetModalForWindow:b.window completionHandler:^(NSModalResponse r) { if (r == NSAlertSecondButtonReturn) [self.device.general setValue:@NO forKey:key]; }];
+}
+@end
+
+#pragma mark about
+@interface MXKeyValueTextView : NSTextView - (void)setRows:(NSArray *)r; @end
+@implementation MXKeyValueTextView
+- (void)setRows:(NSArray *)rows {
+    NSMutableAttributedString *s = [NSMutableAttributedString new]; CGFloat w = 0;
+    NSDictionary *k = @{NSFontAttributeName: [NSFont fontWithName:@"Trebuchet MS Bold" size:11] ?: [NSFont boldSystemFontOfSize:11], NSForegroundColorAttributeName: NSColor.whiteColor}, *v = @{NSFontAttributeName: [NSFont fontWithName:@"Trebuchet MS" size:11] ?: [NSFont systemFontOfSize:11], NSForegroundColorAttributeName: NSColor.whiteColor};
+    for (NSArray *r in rows) { w = MAX(w, [r[0] sizeWithAttributes:k].width); [s appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"\t%@\t", r[0]] attributes:k]]; [s appendAttributedString:[[NSAttributedString alloc] initWithString:[r[1] stringByAppendingString:r == rows.lastObject ? @"" : @"\n"] attributes:v]]; }
+    NSMutableParagraphStyle *p = [NSMutableParagraphStyle new]; p.tabStops = @[[[NSTextTab alloc] initWithType:NSRightTabStopType location:w + 2], [[NSTextTab alloc] initWithType:NSLeftTabStopType location:w + 6]]; [s addAttribute:NSParagraphStyleAttributeName value:p range:NSMakeRange(0, s.length)];
+    [self.textStorage setAttributedString:s];
+}
+@end
+@interface MXAboutController : MXTabItemController @end
+@implementation MXAboutController
+- (void)loadDevice:(MXDevice *)d {
+    [super loadDevice:d]; NSImageView *i = MXOutlets(self)[@"fAboutImageView"]; i.imageAlignment = NSImageAlignTop; i.imageScaling = NSImageScaleNone; i.image = [MXResourceBundle imageForResource:d.constants[@"aboutGraphicName"]];
+    [MXOutlets(self)[@"fCopyRightTextView"] setString:d.constants[@"aboutCopyRightString"] ?: @""];
+    NSDictionary *os = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"]; char cpu[256] = ""; size_t z = sizeof cpu; sysctlbyname("machdep.cpu.brand_string", cpu, &z, NULL, 0); uint64_t hz = 0; z = sizeof hz; sysctlbyname("hw.cpufrequency", &hz, &z, NULL, 0);
+    NSString *name = [@(cpu) componentsSeparatedByString:@" @ "][0]; for (NSString *x in @[@"(R)", @"(TM)", @"CPU", @"Genuine"]) name = [name stringByReplacingOccurrencesOfString:x withString:@" "]; while ([name containsString:@"  "]) name = [name stringByReplacingOccurrencesOfString:@"  " withString:@" "]; name = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    [MXOutlets(self)[@"fSupportTextView"] setRows:@[@[loc(@"Hardware:"), d.constants[@"displayName"] ?: @""], @[loc(@"Firmware:"), loc(@"<unknown>")], @[loc(@"Software:"), [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: loc(@"<unknown>")],
+        @[loc(@"OS:"), [NSString stringWithFormat:@"%@ %@ %@", os[@"ProductName"], os[@"ProductUserVisibleVersion"], os[@"ProductBuildVersion"]]], @[loc(@"Code:"), [NSString stringWithFormat:@"64-bit %@ %.3g GHz", name, hz / 1e9]]]];
+}
+- (IBAction)goToSenderTooltipURL:(id)b { NSURL *u = [NSURL URLWithString:[b toolTip] ?: @""]; if (u) [NSWorkspace.sharedWorkspace openURL:u]; }
+@end
+
+#pragma mark window
+@interface MXWindowOwner : NSObject @end // stands in for the nib's app delegate
+@implementation MXWindowOwner + (BOOL)resolveInstanceMethod:(SEL)c { return MXResolveOutlet(self, c) || [super resolveInstanceMethod:c]; } - (id)valueForUndefinedKey:(NSString *)k { return MXOutlets(self)[k]; } @end
+static NSArray *loadNib(NSString *n, id owner) {
+    NSData *d = [NSData dataWithContentsOfFile:[MXResourceBundle pathForResource:n ofType:@"nib"] ?: @""]; NSArray *t = nil; if (!d) { NSLog(@"missing nib %@", n); return nil; }
+    return [[[NSNib alloc] initWithNibData:d bundle:MXResourceBundle] instantiateWithOwner:owner topLevelObjects:&t] ? t : nil;
+}
+@implementation MXPanelWindowController { NSMutableArray *nibObjects; }
++ (BOOL)resolveInstanceMethod:(SEL)c { return MXResolveOutlet(self, c) || [super resolveInstanceMethod:c]; }
+- (id)valueForUndefinedKey:(NSString *)k { return MXOutlets(self)[k]; }
+- (NSArray *)loadNib:(NSString *)n owner:(id)o { if (!nibObjects) nibObjects = [NSMutableArray array]; NSArray *t = loadNib(n, o); if (t) [nibObjects addObject:t]; return t; }
+- (NSTabView *)tabView { return MXOutlets(self)[@"fTabView"]; }
++ (instancetype)openWithDevice:(MXDevice *)d {
+    MXWindowOwner *o = [MXWindowOwner new]; NSArray *t = loadNib(@"DeviceWindow", o); MXPanelWindowController *w = MXOutlets(o)[@"fDeviceWindowInstance"]; if (!w) return nil;
+    w->nibObjects = [NSMutableArray arrayWithObject:t]; w.window = MXOutlets(w)[@"fPanelWindow"]; w.window.releasedWhenClosed = NO; w.device = d; [w loadPages]; return w;
+}
+- (void)loadPages {
+    NSTabView *tv = self.tabView; tv.delegate = nil; for (NSTabViewItem *i in tv.tabViewItems.copy) [tv removeTabViewItem:i];
+    NSDictionary *names = @{@"MixerView": @"Mixer", @"RouterView": @"Router", @"HardwareSettingsView": @"Settings", @"AboutView": @"About"}; NSMutableArray *a = [NSMutableArray array];
+    for (NSString *n in self.device.constants[@"controllerNibs"]) {
+        [self loadNib:n owner:self]; MXTabItemController *c = MXOutlets(self)[@"fTabViewItemInstance"]; if (!c) continue; [a addObject:c]; c.windowController = self; [c loadDevice:self.device];
+        NSTabViewItem *i = [[NSTabViewItem alloc] initWithIdentifier:c]; i.label = names[n] ?: n; i.view = c.rootView; [tv addTabViewItem:i]; }
+    self.pages = a; self.window.title = self.device.constants[@"displayName"]; tv.delegate = self; [tv selectTabViewItemAtIndex:0]; [self updateWindowFrameAnimated:NO];
+}
+- (void)tabView:(NSTabView *)t didSelectTabViewItem:(NSTabViewItem *)i { for (MXTabItemController *c in self.pages) [c tabWasSelected:c == i.identifier]; [self updateWindowFrameAnimated:self.window.isVisible]; }
+// The top edge stays put. Original size: page + (20, 75) with the old 22 px title bar, so content = page + (20, 53).
+- (void)updateWindowFrameAnimated:(BOOL)a {
+    MXTabItemController *c = self.tabView.selectedTabViewItem.identifier; if (!self.pages || !c) return; NSWindow *w = self.window; NSSize z = c.idealSize; NSRect f = [w frameRectForContentRect:NSMakeRect(0, 0, z.width + 20, z.height + 53)];
+    f.origin = NSMakePoint(w.frame.origin.x, NSMaxY(w.frame) - f.size.height); [w setFrame:f display:YES animate:a]; [c layoutPage]; self.tabView.needsDisplay = YES;
+}
+@end
