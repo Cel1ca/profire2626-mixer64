@@ -6,6 +6,9 @@ NSArray *MXSourceKeys(void); // general settings that change which sources exist
 @interface MXDevice : NSObject // unknown keys come from the device description
 @property (nonatomic, strong) NSDictionary *constants; @property (nonatomic, strong) NSMutableDictionary *settings;
 - (instancetype)initWithModel:(NSString *)name; - (NSMutableDictionary *)general; - (BOOL)isValidMixPointPair:(int)i;
+// Saved a moment after every change, like the original. preferencePath nil = never saved (tests).
+@property (nonatomic, copy) NSString *preferencePath; @property (nonatomic, strong) NSUndoManager *undoManager;
+- (void)loadPersistentSettings; - (void)savePersistentSettings; - (NSDictionary *)factorySettings; - (void)loadSettings:(NSDictionary *)d;
 @end
 @interface MXTabItemController : NSResponder
 @property (nonatomic, strong) MXDevice *device; @property (nonatomic, weak) MXPanelWindowController *windowController; @property (nonatomic) NSSize idealSize;
@@ -26,4 +29,7 @@ NSArray *MXSourceKeys(void); // general settings that change which sources exist
 @interface MXPanelWindowController : NSWindowController <NSTabViewDelegate>
 @property (nonatomic, strong) MXDevice *device; @property (nonatomic, strong) NSArray<MXTabItemController *> *pages;
 + (instancetype)openWithDevice:(MXDevice *)d; - (NSArray *)loadNib:(NSString *)n owner:(id)o; - (void)updateWindowFrameAnimated:(BOOL)a;
+- (NSDictionary *)deviceSettings; // what a .deviceSettings file holds
+- (BOOL)setDeviceSettings:(NSDictionary *)d error:(NSString **)title info:(NSString **)info; // refuses files for other devices or newer formats
+- (BOOL)loadSettingsFile:(NSURL *)u; - (int)volumeKnobActivePorts; - (void)proposeVolumeKnobStates:(int)to; - (IBAction)revertToFactorySettings:(id)x; - (IBAction)saveDocumentAs:(id)x;
 @end

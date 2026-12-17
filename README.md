@@ -4,7 +4,7 @@ Work in progress: a 64-bit rebuild of the control panel / mixer for the M-Audio 
 interface (DICE/TCAT). The original panel (1.1.4) is 32-bit only and cannot run on macOS 10.15 or later.
 
 **It does not control the card yet.** The app opens, shows the original four pages and responds to the mouse,
-but it only edits settings in memory: nothing is sent to the card and nothing is saved.
+saves, loads and undoes settings, but nothing is sent to the card.
 
 ![Mixer page](docs/render/Window-Mixer-2-aux.png)
 

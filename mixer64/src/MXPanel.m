@@ -9,11 +9,38 @@ static void touch(id o, NSArray *keys) { for (NSString *k in keys) { [o willChan
 static NSString *loc(NSString *k) { return [MXResourceBundle localizedStringForKey:k value:@"" table:nil]; }
 
 #pragma mark model
-@implementation MXDevice
+@implementation MXDevice { NSDictionary *_factorySettings; }
+- (NSDictionary *)factorySettings { return _factorySettings; }
 - (instancetype)initWithModel:(NSString *)n {
     if (!(self = [super init])) return nil; NSString *(^path)(NSString *) = ^(NSString *f) { return [MXResourceBundle pathForResource:f ofType:@"plist" inDirectory:@"Devices"]; };
     _constants = [NSDictionary dictionaryWithContentsOfFile:path(n)]; NSDictionary *f = [NSDictionary dictionaryWithContentsOfFile:path([n stringByAppendingString:@" factory settings"])];
-    if (!_constants || !f) return nil; _settings = CFBridgingRelease(CFPropertyListCreateDeepCopy(NULL, (CFPropertyListRef)f, kCFPropertyListMutableContainers)); return self;
+    if (!_constants || !f) return nil; _factorySettings = f; _settings = CFBridgingRelease(CFPropertyListCreateDeepCopy(NULL, (CFPropertyListRef)f, kCFPropertyListMutableContainers));
+    for (NSMutableDictionary *m in [self groups]) for (NSString *k in m.allKeys) [m addObserver:self forKeyPath:k options:NSKeyValueObservingOptionOld | NSKeyValueObservingOptionNew context:kCtx];
+    return self;
+}
+- (NSArray *)groups { return [_settings[@"channelPairs"] arrayByAddingObjectsFromArray:@[_settings[@"masterMixPair"], _settings[@"generalSettings"]]]; }
+- (void)changeKey:(NSString *)k of:(id)o to:(id)v { [o setValue:v forKey:k]; }
+- (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)c context:(void *)x {
+    if (x != kCtx) { [super observeValueForKeyPath:k ofObject:o change:c context:x]; return; } id old = c[NSKeyValueChangeOldKey]; if ([old isEqual:c[NSKeyValueChangeNewKey]]) return;
+    if (self.undoManager) { [self.undoManager setActionName:loc(@"Settings Change")]; [[self.undoManager prepareWithInvocationTarget:self] changeKey:k of:o to:old]; }
+    if (self.preferencePath) { [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(savePersistentSettings) object:nil]; [self performSelector:@selector(savePersistentSettings) withObject:nil afterDelay:2.125]; }
+}
+- (void)savePersistentSettings {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(savePersistentSettings) object:nil]; if (!self.preferencePath) return;
+    [NSFileManager.defaultManager createDirectoryAtPath:self.preferencePath.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    if (![self.settings writeToFile:self.preferencePath atomically:YES]) NSLog(@"cannot save settings to %@", self.preferencePath);
+}
+- (void)loadPersistentSettings { NSDictionary *d = self.preferencePath ? [NSDictionary dictionaryWithContentsOfFile:self.preferencePath] : nil; if (d) [self loadSettings:d]; }
+// Copies only keys we already have, with the same kind of value, so a damaged file cannot break the panel.
+static void merge(NSMutableDictionary *to, id from) {
+    if (![from isKindOfClass:NSDictionary.class]) return;
+    for (NSString *k in to.allKeys) { id v = from[k], o = to[k]; Class c = [o isKindOfClass:NSNumber.class] ? NSNumber.class : [o isKindOfClass:NSString.class] ? NSString.class : NSArray.class; if (![v isKindOfClass:c] || [v isEqual:o]) continue;
+        if (c == NSArray.class && ![[NSCountedSet setWithArray:v] isEqual:[NSCountedSet setWithArray:o]]) continue; [to setValue:[v copy] forKey:k]; }
+}
+- (void)loadSettings:(NSDictionary *)d {
+    [self.undoManager beginUndoGrouping]; NSArray *p = d[@"channelPairs"], *mine = self.settings[@"channelPairs"];
+    if ([p isKindOfClass:NSArray.class]) for (NSUInteger i = 0; i < MIN(p.count, mine.count); i++) { if ([p[i] isKindOfClass:NSDictionary.class]) [mine[i] setValue:@0 forKey:@"link"]; merge(mine[i], p[i]); } // unlinked while loading: both sides come from the file
+    merge(self.settings[@"masterMixPair"], d[@"masterMixPair"]); merge(self.general, d[@"generalSettings"]); [self.undoManager endUndoGrouping];
 }
 - (NSMutableDictionary *)general { return self.settings[@"generalSettings"]; }
 - (id)valueForUndefinedKey:(NSString *)k { return self.constants[k]; }
@@ -159,13 +186,9 @@ static NSString *const kVol[4] = {@"1_2", @"3_4", @"5_6", @"7_8"}, *const kVolOu
     for (NSString *s in k) [d.general addObserver:self forKeyPath:s options:0 context:kCtx];
 }
 - (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)ch context:(void *)c { if (c == kCtx) [self refresh]; else [super observeValueForKeyPath:k ofObject:o change:ch context:c]; }
-// Taking a pair off the master knob sends full level to the speakers: the original asks first, Cancel by default.
 - (IBAction)masterVolumeCheckboxClicked:(NSButton *)b {
-    int i = 0; while (i < 4 && [self knob:i] != b) i++; if (i == 4) return; NSString *key = [self knobKey:i], *out = [kVol[i] stringByReplacingOccurrencesOfString:@"_" withString:@"/"]; BOOL on = b.state == NSControlStateValueOn;
-    if (on || [NSUserDefaults.standardUserDefaults boolForKey:@"doNotShowMasterVolumeWarningAgain"]) { [self.device.general setValue:@(on) forKey:key]; return; }
-    [self refresh]; NSAlert *a = [NSAlert new]; a.messageText = [NSString stringWithFormat:loc(@"MasterVolumeWarningTitle"), out]; a.informativeText = [NSString stringWithFormat:loc(@"MasterVolumeWarningText"), out, out, self.device.constants[@"displayName"]];
-    [a addButtonWithTitle:loc(@"MasterVolumeWarningCancel")]; [a addButtonWithTitle:loc(@"MasterVolumeWarningDisable")];
-    [a beginSheetModalForWindow:b.window completionHandler:^(NSModalResponse r) { if (r == NSAlertSecondButtonReturn) [self.device.general setValue:@NO forKey:key]; }];
+    for (int i = 0; i < 4; i++) if ([self knob:i] == b) { int now = [self.windowController volumeKnobActivePorts]; [self.windowController proposeVolumeKnobStates:b.state == NSControlStateValueOn ? now | 1 << i : now & ~(1 << i)]; }
+    [self refresh];
 }
 @end
 
@@ -207,7 +230,7 @@ static NSArray *loadNib(NSString *n, id owner) {
 - (NSTabView *)tabView { return MXOutlets(self)[@"fTabView"]; }
 + (instancetype)openWithDevice:(MXDevice *)d {
     MXWindowOwner *o = [MXWindowOwner new]; NSArray *t = loadNib(@"DeviceWindow", o); MXPanelWindowController *w = MXOutlets(o)[@"fDeviceWindowInstance"]; if (!w) return nil;
-    w->nibObjects = [NSMutableArray arrayWithObject:t]; w.window = MXOutlets(w)[@"fPanelWindow"]; w.window.releasedWhenClosed = NO; w.device = d; [w loadPages]; return w;
+    w->nibObjects = [NSMutableArray arrayWithObject:t]; w.window = MXOutlets(w)[@"fPanelWindow"]; w.window.releasedWhenClosed = NO; w.device = d; [w loadPages]; w.window.delegate = (id)w; d.undoManager = [NSUndoManager new]; return w;
 }
 - (void)loadPages {
     NSTabView *tv = self.tabView; tv.delegate = nil; for (NSTabViewItem *i in tv.tabViewItems.copy) [tv removeTabViewItem:i];
@@ -217,6 +240,52 @@ static NSArray *loadNib(NSString *n, id owner) {
         NSTabViewItem *i = [[NSTabViewItem alloc] initWithIdentifier:c]; i.label = names[n] ?: n; NSView *box = [NSView new]; [box addSubview:c.rootView]; c.rootView.autoresizingMask = NSViewNotSizable; i.view = box; [tv addTabViewItem:i]; }
     self.pages = a; self.window.title = self.device.constants[@"displayName"]; tv.delegate = self; [tv selectTabViewItemAtIndex:0]; [self updateWindowFrameAnimated:NO];
 }
+
+#pragma mark settings files
+static NSString *const kKnob[4] = {@"masterVolumeKnobAnalogOut1_2", @"masterVolumeKnobAnalogOut3_4", @"masterVolumeKnobAnalogOut5_6", @"masterVolumeKnobAnalogOut7_8"}, *const kKnobName[4] = {@"1/2", @"3/4", @"5/6", @"7/8"};
+static int knobPorts(NSDictionary *g) { int m = 0; for (int i = 0; i < 4; i++) if ([g[kKnob[i]] respondsToSelector:@selector(intValue)] && [g[kKnob[i]] intValue]) m |= 1 << i; return m; }
+- (NSDictionary *)meta { NSDictionary *c = self.device.constants; return @{@"deviceModelID": c[@"deviceModelID"], @"deviceDisplayName": c[@"displayName"], @"formatInfoVersion": @1}; }
+- (NSDictionary *)deviceSettings { NSMutableDictionary *d = CFBridgingRelease(CFPropertyListCreateDeepCopy(NULL, (CFPropertyListRef)self.device.settings, kCFPropertyListMutableContainers)); d[@"meta"] = [self meta]; return d; }
+- (int)volumeKnobActivePorts { return knobPorts(self.device.general); }
+- (void)uploadVolumeKnobStates:(int)m { for (int i = 0; i < 4; i++) if ([self.device.general[kKnob[i]] intValue] != (m >> i & 1)) [self.device.general setValue:@(m >> i & 1) forKey:kKnob[i]]; }
+// Taking a pair off the master knob sends full level to the speakers, so ask first; Cancel is the default.
+- (void)proposeVolumeKnobStates:(int)to {
+    int off = [self volumeKnobActivePorts] & ~to; if (!off || [NSUserDefaults.standardUserDefaults boolForKey:@"doNotShowMasterVolumeWarningAgain"]) { [self uploadVolumeKnobStates:to]; return; }
+    NSMutableArray *n = [NSMutableArray array]; for (int i = 0; i < 4; i++) if (off >> i & 1) [n addObject:kKnobName[i]]; NSString *p = [n componentsJoinedByString:@", "];
+    NSAlert *a = [NSAlert new]; a.messageText = [NSString stringWithFormat:loc(@"MasterVolumeWarningTitle"), p]; a.informativeText = [NSString stringWithFormat:loc(@"MasterVolumeWarningText"), p, p, self.device.constants[@"displayName"]];
+    [a addButtonWithTitle:loc(@"MasterVolumeWarningCancel")]; [a addButtonWithTitle:loc(@"MasterVolumeWarningDisable")]; a.showsSuppressionButton = YES;
+    [a.suppressionButton bind:@"value" toObject:NSUserDefaultsController.sharedUserDefaultsController withKeyPath:@"values.doNotShowMasterVolumeWarningAgain" options:nil];
+    [a beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) { if (r == NSAlertSecondButtonReturn) [self uploadVolumeKnobStates:to]; }];
+}
+- (BOOL)setDeviceSettings:(NSDictionary *)d error:(NSString **)title info:(NSString **)info {
+    NSDictionary *m = [d[@"meta"] isKindOfClass:NSDictionary.class] ? d[@"meta"] : nil, *me = [self meta], *g = d[@"generalSettings"]; NSString *mine = me[@"deviceDisplayName"];
+    if (![g isKindOfClass:NSDictionary.class] || ![d[@"channelPairs"] isKindOfClass:NSArray.class] || (m && [m[@"formatInfoVersion"] intValue] > 1)) { if (title) *title = loc(@"BadFormatForSettingsDocumentMessage"); if (info) *info = loc(@"BadFormatForSettingsDocumentInfo"); return NO; }
+    if (m && ![m[@"deviceModelID"] isEqual:me[@"deviceModelID"]]) { NSString *other = [NSString stringWithFormat:@"%@", m[@"deviceDisplayName"] ?: m[@"deviceModelID"] ?: loc(@"<unknown>")];
+        if (title) *title = [NSString stringWithFormat:loc(@"WrongDeviceForSettingsDocumentMessage"), mine]; if (info) *info = [NSString stringWithFormat:loc(@"WrongDeviceForSettingsDocumentInfo"), other, mine, other]; return NO; }
+    // The knob assignment is never changed by the load itself: it goes through the warning.
+    int to = knobPorts(g); BOOL has = g[kKnob[0]] != nil; NSMutableDictionary *c = [d mutableCopy], *cg = [g mutableCopy]; for (int i = 0; i < 4; i++) [cg removeObjectForKey:kKnob[i]]; c[@"generalSettings"] = cg;
+    [self.window makeFirstResponder:nil]; [self.device loadSettings:c]; if (has) [self proposeVolumeKnobStates:to]; return YES;
+}
+- (void)sheet:(NSString *)t info:(NSString *)i { NSAlert *a = [NSAlert new]; a.messageText = t ?: @""; a.informativeText = i ?: @""; [a beginSheetModalForWindow:self.window completionHandler:nil]; }
+- (BOOL)loadSettingsFile:(NSURL *)u {
+    NSData *f = [NSData dataWithContentsOfURL:u]; id d = f ? [NSPropertyListSerialization propertyListWithData:f options:0 format:NULL error:NULL] : nil; NSString *t = loc(@"BadFormatForSettingsDocumentMessage"), *i = loc(@"BadFormatForSettingsDocumentInfo");
+    if ([d isKindOfClass:NSDictionary.class] && [self setDeviceSettings:d error:&t info:&i]) { [NSDocumentController.sharedDocumentController noteNewRecentDocumentURL:u]; return YES; }
+    [self sheet:t info:i]; return NO;
+}
+- (IBAction)saveDocumentAs:(id)x {
+    NSSavePanel *p = [NSSavePanel savePanel]; p.allowedFileTypes = @[@"deviceSettings"]; p.nameFieldStringValue = self.device.constants[@"displayName"];
+    [p beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) { if (r != NSModalResponseOK) return; NSError *e = nil; NSData *d = [NSPropertyListSerialization dataWithPropertyList:self.deviceSettings format:NSPropertyListXMLFormat_v1_0 options:0 error:&e];
+        if (d && [d writeToURL:p.URL options:NSDataWritingAtomic error:&e]) [NSDocumentController.sharedDocumentController noteNewRecentDocumentURL:p.URL]; else [[NSAlert alertWithError:e] beginSheetModalForWindow:self.window completionHandler:nil]; }];
+}
+- (IBAction)revertToFactorySettings:(id)x {
+    NSAlert *a = [NSAlert new]; a.messageText = loc(@"RevertSettingsMessage"); a.informativeText = loc(@"RevertSettingsInfo"); [a addButtonWithTitle:loc(@"Cancel")]; [a addButtonWithTitle:loc(@"Revert")];
+    [a beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) { if (r == NSAlertSecondButtonReturn) dispatch_async(dispatch_get_main_queue(), ^{ [self setDeviceSettings:self.device.factorySettings error:NULL info:NULL]; [self.device.undoManager removeAllActions]; }); }];
+}
+- (IBAction)goToAboutTab:(id)x { [self.tabView selectTabViewItemAtIndex:self.tabView.numberOfTabViewItems - 1]; }
+- (IBAction)takePeakHoldDelayValueFromTag:(id)i { [self.device.general setValue:@([i tag]) forKey:@"peakHoldDelay"]; }
+- (BOOL)validateMenuItem:(NSMenuItem *)i { if (i.action == @selector(takePeakHoldDelayValueFromTag:)) i.state = i.tag == [self.device.general[@"peakHoldDelay"] intValue]; return YES; }
+- (NSUndoManager *)windowWillReturnUndoManager:(NSWindow *)w { return self.device.undoManager; }
+
 - (void)tabView:(NSTabView *)t didSelectTabViewItem:(NSTabViewItem *)i { for (MXTabItemController *c in self.pages) [c tabWasSelected:c == i.identifier]; [self updateWindowFrameAnimated:self.window.isVisible]; }
 // One size for every tab, as the user asked: the largest page. (The 1.1.4 code resizes the window per tab.)
 // Only adding Aux rows can make it grow. Content = page + (20, 53); the top edge stays put.

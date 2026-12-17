@@ -28,7 +28,7 @@ static BOOL optionKey(void) { return (NSApp.currentEvent.modifierFlags & NSEvent
     for (MXCartridgeController *c in self.cartridges) [c setMonitorIsQuiet:@(any)];
 }
 @end
-static void *kSource = &kSource, *kSolo = &kSolo;
+static void *kSource = &kSource, *kSolo = &kSolo, *kRows = &kRows;
 @implementation MXMixerControllerProFire2626 { int wanted; }
 - (id)loadCartridge:(NSString *)n { if (![self.windowController loadNib:n owner:self]) return nil; return MXOutlets(self)[@"fCartridgeInstance"]; }
 - (NSMenu *)inputSourcesMenu {
@@ -53,12 +53,14 @@ static void *kSource = &kSource, *kSolo = &kSolo;
     }
     self.cartridges = list; [self rebuildMenus]; wanted = [d.general[@"auxRowCount"] intValue]; [self applyAuxRows];
     for (NSString *k in MXSourceKeys()) [d.general addObserver:self forKeyPath:k options:0 context:kSource];
+    [d.general addObserver:self forKeyPath:@"auxRowCount" options:0 context:kRows];
     for (id p in d.settings[@"channelPairs"]) for (NSString *k in @[@"soloL", @"soloR"]) [p addObserver:self forKeyPath:k options:0 context:kSolo];
     [self updateSolo];
 }
 - (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)ch context:(void *)c {
     if (c == kSource) { [self rebuildMenus]; if ([k isEqualToString:@"sampleRate"]) [self applyAuxRows]; }
     else if (c == kSolo) [self updateSolo];
+    else if (c == kRows) { int n = MAX(1, MIN(7, [self.device.general[@"auxRowCount"] intValue])); if (n != wanted) { wanted = n; [self applyAuxRows]; } } // undo or a loaded file
     else [super observeValueForKeyPath:k ofObject:o change:ch context:c];
 }
 - (int)visibleAuxRowCount { return wanted > 1 && [self.device.general[@"sampleRate"] intValue] > 96000 ? 1 : wanted; }
