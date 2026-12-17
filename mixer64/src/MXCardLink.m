@@ -52,6 +52,8 @@ enum { EAP = 0xe0200000, EXPANDED = 0x1000 };
 - (void)aimMixer { uint16_t c[kMXMixerOutputs][kMXMixerInputs]; MXMixerCoefficients(dev, c); for (int i = 0; i < 288; i++) target[i] = c[i / 18][i % 18]; }
 - (BOOL)mixerStep { if (_failure || !memcmp(now, target, sizeof now)) return NO; uint32_t next[288]; for (int i = 0; i < 288; i++) next[i] = MXCoefficientStep(now[i], target[i]); if (![port writeQuads:next count:288 at:[self section:2] + 4]) return port.busy || [self fail:@"cannot write the mixer levels"]; memcpy(now, next, sizeof now); return memcmp(now, target, sizeof now) != 0; }
 - (BOOL)sendEverything { if (_failure) return NO; [self aimMixer]; [self sendRouter]; if (!_failure) [self sendApplication]; if (!_failure) [self sendStandalone]; return !_failure; }
+- (BOOL)startIfInitialized:(BOOL)initialized mark:(BOOL (^)(void))mark {
+    if (initialized) return !_failure; if (![self sendEverything]) return NO; [self moveLevels]; if (_failure) return NO; if (!mark()) NSLog(@"the driver did not take the initialized mark"); return YES; }
 - (void)settingChanged:(NSString *)k { if (_failure) return; BOOL (^starts)(NSArray *) = ^BOOL(NSArray *a) { for (NSString *p in a) if ([k hasPrefix:p]) return YES; return NO; };
     if (starts(@[@"outputRoutingPair", @"activeInputs", @"activeSoftwareReturns", @"inputChannelOrdering", @"mixerSource"])) [self sendRouter];
     else if ([k isEqualToString:@"opticalPortBMode"]) { [self sendApplication]; if (!_failure) [self sendRouter]; }
