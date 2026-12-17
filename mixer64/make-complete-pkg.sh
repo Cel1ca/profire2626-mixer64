@@ -5,7 +5,11 @@ set -e; cd "$(dirname "$0")"; ./build.sh >/dev/null; APP="build/ProFire 2626 Mix
 V=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist"); OUT="dist/ProFire 2626 Complete $V.pkg"; mkdir -p dist "$W/app" "$W/drv" "$W/res" "$W/scripts"
 ditto --norsrc --noextattr "$APP" "$W/app/ProFire 2626 Mixer.app"; ditto --norsrc --noextattr "$K" "$W/drv/M-AudioFireWireDICE.kext"
 ditto --norsrc --noextattr "$M" "$W/drv/M-Audio FWMIDI DICE.plugin"; ditto --norsrc --noextattr "$PP" "$W/drv/M-Audio ProFirePanel.prefPane"; ditto --norsrc --noextattr "$AG" "$W/drv/ProFire Agent.app"; cp "$LA" "$W/drv/"; chmod 644 "$W/drv/$(basename "$LA")"; cp pkg/welcome-complete.html "$W/res/welcome.html"; cp pkg/driver-postinstall "$W/scripts/postinstall"
-for x in app drv; do pkgbuild --analyze --root "$W/$x" "$W/$x.plist" >/dev/null; i=0; while /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" "$W/$x.plist" 2>/dev/null; do i=$((i+1)); done; done
+# no bundle may be relocatable: Installer would put it over any copy with the same identifier it finds on disk, such as the one in build/
+for x in app drv; do pkgbuild --analyze --root "$W/$x" "$W/$x.plist" >/dev/null; python3 -c 'import plistlib,sys
+def fix(l):
+    for e in l: e["BundleIsRelocatable"]=False; e["BundleIsVersionChecked"]=False; fix(e.get("ChildBundles",[]))
+p=sys.argv[1]; d=plistlib.load(open(p,"rb")); fix(d); plistlib.dump(d,open(p,"wb"))' "$W/$x.plist"; done
 pkgbuild --root "$W/app" --component-plist "$W/app.plist" --identifier local.profire2626.mixer64.pkg --version "$V" --install-location /Applications "$W/app.pkg" >/dev/null
 pkgbuild --root "$W/drv" --component-plist "$W/drv.plist" --scripts "$W/scripts" --identifier local.profire2626.driver.pkg --version 2.7 --install-location "/Library/Application Support/ProFireMixer/Installer" "$W/driver.pkg" >/dev/null
 cat > "$W/dist.xml" <<X
@@ -17,6 +21,9 @@ cat > "$W/dist.xml" <<X
 X
 productbuild --distribution "$W/dist.xml" --package-path "$W" --resources "$W/res" "$OUT" >/dev/null
 pkgutil --expand-full "$OUT" "$W/x"
+for i in "$W"/x/*.pkg/PackageInfo; do python3 -c 'import sys, xml.etree.ElementTree as E
+r=E.parse(sys.argv[1]).getroot(); bad=[b.get("id") for t in r.iter("relocate") for b in t]
+sys.exit("relocatable bundles: %s" % bad if bad else 0)' "$i"; done; echo "ok   nothing can be relocated"
 diff -r "$APP" "$W/x/app.pkg/Payload/ProFire 2626 Mixer.app"; diff -r "$K" "$W/x/driver.pkg/Payload/M-AudioFireWireDICE.kext"; diff -r "$M" "$W/x/driver.pkg/Payload/M-Audio FWMIDI DICE.plugin"; diff -r "$PP" "$W/x/driver.pkg/Payload/M-Audio ProFirePanel.prefPane"; diff -r "$AG" "$W/x/driver.pkg/Payload/ProFire Agent.app"; cmp "$LA" "$W/x/driver.pkg/Payload/com.maudio.profire.helper.plist"; codesign --verify --strict "$W/x/driver.pkg/Payload/ProFire Agent.app"; cmp pkg/driver-postinstall "$W/x/driver.pkg/Scripts/postinstall"
 # the install script, against throwaway folders: empty Mac, same driver, different driver
 run() { mkdir -p "$W/$1/Library/Application Support/ProFireMixer/Installer"; ditto "$K" "$W/$1/Library/Application Support/ProFireMixer/Installer/M-AudioFireWireDICE.kext"; ditto "$M" "$W/$1/Library/Application Support/ProFireMixer/Installer/M-Audio FWMIDI DICE.plugin"; ditto "$PP" "$W/$1/Library/Application Support/ProFireMixer/Installer/M-Audio ProFirePanel.prefPane"; I="$W/$1/Library/Application Support/ProFireMixer/Installer"; ditto "$AG" "$I/ProFire Agent.app"; cp "$LA" "$I/"; sh pkg/driver-postinstall x x "$W/$1"; }
