@@ -1,6 +1,7 @@
 // Settings model, Router / Settings / About pages, channel order blocks and the device window.
 // Rebuilt from the i386 panel 1.1.4 (see NOTE.md). Nothing here talks to the card.
 #import "MXPanel.h"
+#import "MXCard.h"
 #import <sys/sysctl.h>
 BOOL MXResolveOutlet(Class cls, SEL c);
 static void *kCtx = &kCtx;
@@ -45,6 +46,15 @@ static void merge(NSMutableDictionary *to, id from) {
 - (NSMutableDictionary *)general { return self.settings[@"generalSettings"]; }
 - (id)valueForUndefinedKey:(NSString *)k { return self.constants[k]; }
 // Source pairs: 0 none, 1-4 analog, 5-8 ADAT A, 9-12 ADAT B, 13 coax, 14 S/PDIF on port B, 15-27 software returns, 28-34 Aux, 35 mixer.
+// 12-bit peak in the upper half of the word. With "meters post fader" the first 18 also follow level and mute.
+- (int)peakInWords:(NSData *)w atIndex:(int)i {
+    if (i < 0 || w.length < 4 * (i + 1u)) return -64; uint32_t x = OSReadBigInt32(w.bytes, 4 * i) >> 16; int v = x ? MAX(-64, (int)ceil(20 * log10(x / 4095.0f))) : -64;
+    NSDictionary *g = self.general; if (i > 17 || [g[@"metersPostFader"] intValue] <= 0) return v;
+    NSArray *pairs = self.settings[@"channelPairs"]; BOOL any = NO; for (NSDictionary *p in pairs) any |= [p[@"soloL"] boolValue] || [p[@"soloR"] boolValue]; NSString *s = i & 1 ? @"R" : @"L"; id (^get)(NSDictionary *, NSString *) = ^id(NSDictionary *p, NSString *k) { return p[[k stringByAppendingString:s]]; };
+    if (any && ![get(pairs[i / 2], @"solo") boolValue]) return -64;
+    BOOL out = i >= [self.constants[@"firstOutputPeakMeterIndex"] intValue]; NSDictionary *p = out ? self.settings[@"masterMixPair"] : pairs[i / 2]; float gain[2] = {0, 0}; if (!out) MXPanGains([get(p, @"pan") intValue], &gain[0], &gain[1]);
+    return [get(p, @"mute") boolValue] ? -64 : MAX(-64, (int)MIN(0, v + [get(p, @"level") floatValue] + gain[i & 1]));
+}
 - (BOOL)isValidMixPointPair:(int)i { return [self isValidMixPointPair:i forRate:[self.general[@"sampleRate"] intValue]]; }
 - (BOOL)isValidMixPointPair:(int)i forRate:(int)rate {
     NSDictionary *g = self.general; int sw = [g[@"activeSoftwareReturns"] intValue]; BOOL r96 = rate <= 96000, r48 = rate <= 48000, b = [g[@"activeInputsOpticalPortB"] boolValue], spdif = [g[@"opticalPortBMode"] boolValue];

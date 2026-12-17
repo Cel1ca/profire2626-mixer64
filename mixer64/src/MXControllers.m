@@ -28,8 +28,15 @@ static BOOL optionKey(void) { return (NSApp.currentEvent.modifierFlags & NSEvent
     for (MXCartridgeController *c in self.cartridges) [c setMonitorIsQuiet:@(any)];
 }
 @end
-static void *kSource = &kSource, *kSolo = &kSolo, *kRows = &kRows;
-@implementation MXMixerControllerProFire2626 { int wanted; }
+static void *kSourceChoice = &kSourceChoice, *kSource = &kSource, *kSolo = &kSolo, *kRows = &kRows;
+@implementation MXMixerControllerProFire2626 { int wanted; NSTimer *meters; }
+- (void)tabWasSelected:(BOOL)on { // meters run only while the mixer is shown, 15 times a second like the original
+    [meters invalidate]; meters = nil; if (!on) return; __weak typeof(self) me = self;
+    meters = [NSTimer timerWithTimeInterval:1 / 15.0 repeats:YES block:^(NSTimer *t) { [me updatePeakMeters]; }]; [NSRunLoop.currentRunLoop addTimer:meters forMode:NSRunLoopCommonModes];
+}
+- (void)updatePeakMeters { NSData *w = self.device.rawPeaks ? self.device.rawPeaks() : nil; if (!w) return; int i = 0;
+    for (id c in self.cartridges) if ([c respondsToSelector:@selector(updateLeftPeak:rightPeak:)]) { [c updateLeftPeak:[self.device peakInWords:w atIndex:i] rightPeak:[self.device peakInWords:w atIndex:i + 1]]; i += 2; } }
+- (IBAction)clearMeters:(id)x { for (id c in self.cartridges) if ([c respondsToSelector:@selector(clearMeters:)]) [(MXChannelStripController *)c clearMeters:x != nil]; }
 - (id)loadCartridge:(NSString *)n { if (![self.windowController loadNib:n owner:self]) return nil; return MXOutlets(self)[@"fCartridgeInstance"]; }
 - (NSMenu *)inputSourcesMenu {
     NSMenu *m = [[NSMenu alloc] initWithTitle:@"Mixer Input Sources"]; m.autoenablesItems = NO; NSArray *a = self.device.constants[@"inputChannelSources"]; int tag = 0;
@@ -54,10 +61,11 @@ static void *kSource = &kSource, *kSolo = &kSolo, *kRows = &kRows;
     self.cartridges = list; [self rebuildMenus]; wanted = [d.general[@"auxRowCount"] intValue]; [self applyAuxRows];
     for (NSString *k in MXSourceKeys()) [d.general addObserver:self forKeyPath:k options:0 context:kSource];
     [d.general addObserver:self forKeyPath:@"auxRowCount" options:0 context:kRows];
-    for (id p in d.settings[@"channelPairs"]) for (NSString *k in @[@"soloL", @"soloR"]) [p addObserver:self forKeyPath:k options:0 context:kSolo];
+    for (id p in d.settings[@"channelPairs"]) { for (NSString *k in @[@"soloL", @"soloR"]) [p addObserver:self forKeyPath:k options:0 context:kSolo]; for (NSString *k in @[@"mixerSourceL", @"mixerSourceR"]) [p addObserver:self forKeyPath:k options:0 context:kSourceChoice]; }
     [self updateSolo];
 }
 - (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)ch context:(void *)c {
+    if (c == kSourceChoice) { dispatch_async(dispatch_get_main_queue(), ^{ [self validateMenuButton:nil]; }); return; } // after the menus have followed
     if (c == kSource) { [self rebuildMenus]; if ([k isEqualToString:@"sampleRate"]) [self applyAuxRows]; }
     else if (c == kSolo) [self updateSolo];
     else if (c == kRows) { int n = MAX(1, MIN(7, [self.device.general[@"auxRowCount"] intValue])); if (n != wanted) { wanted = n; [self applyAuxRows]; } } // undo or a loaded file
@@ -98,6 +106,7 @@ static void *kSource = &kSource, *kSolo = &kSolo, *kRows = &kRows;
 @end
 @implementation MXCartridgeControllerProFire2626 @end
 static void *kPair = &kPair;
+@protocol MXMeter - (void)clear; - (void)clearPeakHold; - (void)setFloatValue:(float)v; @end
 @interface MXMenuButton : NSPopUpButton @property (nonatomic) BOOL selectionIsInvalid; @end
 @implementation MXChannelStripController
 - (NSArray *)auxRowPrefixes { return @[@"fAux"]; }
@@ -122,7 +131,10 @@ static void *kPair = &kPair;
     for (NSString *s in @[@"L", @"R"]) [MXOutlets(self)[[@"fMuteButton" stringByAppendingString:s]] setImage:[NSImage themeImageNamed:q.boolValue && ![[self settings][[@"solo" stringByAppendingString:s]] boolValue] ? @"mute-half-lit.png" : @"mute-dim.png"]]; }
 - (void)setInputSourcesMenu:(NSMenu *)m { for (NSString *k in @[@"fInputSelectorL", @"fInputSelectorR"]) { NSPopUpButton *b = MXOutlets(self)[k]; NSInteger t = b.selectedTag; b.menu = [m copy]; id v = [self settings][[@"mixerSource" stringByAppendingString:[k substringFromIndex:14]]]; [b selectItemWithTag:v ? [v integerValue] : t]; } }
 - (void)validateSources:(MXDevice *)d { for (NSString *k in @[@"fInputSelectorL", @"fInputSelectorR"]) { NSPopUpButton *b = MXOutlets(self)[k]; [(id)b setSelectionIsInvalid:![d isValidMixPointPair:((int)b.selectedTag - 1) / 2 + 1]]; } }
-- (void)setDeviceSettings:(id)d { [MXOutlets(self)[@"fDeviceSettings"] setContent:d]; }
+- (NSArray *)meters { NSMutableArray *a = [NSMutableArray array]; for (NSString *k in @[@"fPeakMeterView1", @"fPeakMeterView2"]) if (MXOutlets(self)[k]) [a addObject:MXOutlets(self)[k]]; return a; }
+- (void)setDeviceSettings:(id)d { NSObjectController *o = MXOutlets(self)[@"fDeviceSettings"]; [o setContent:d]; if (o) for (id m in [self meters]) for (NSString *k in @[@"peakHoldDelay", @"peakHoldClipsOnly"]) [m bind:k toObject:o withKeyPath:[@"selection." stringByAppendingString:k] options:nil]; }
+- (void)updateLeftPeak:(int)l rightPeak:(int)r { int v[2] = {l, r}, i = 0; for (id<MXMeter> m in [self meters]) [m setFloatValue:v[i++ & 1]]; }
+- (void)clearMeters:(BOOL)all { for (id<MXMeter> m in [self meters]) { [m clearPeakHold]; if (all) [m clear]; } }
 - (void)awakeFromNib { NSImage *i = [NSImage themeImageNamed:@"input-popup"]; for (NSString *k in @[@"fInputSelectorL", @"fInputSelectorR"]) if (MXOutlets(self)[k]) [MXOutlets(self)[k] performSelector:@selector(setMxImage:) withObject:i]; }
 @end
 @implementation MXMasterCartridgeController

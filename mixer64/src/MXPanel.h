@@ -7,6 +7,8 @@ NSArray *MXSourceKeys(void); // general settings that change which sources exist
 @property (nonatomic, strong) NSDictionary *constants; @property (nonatomic, strong) NSMutableDictionary *settings;
 - (instancetype)initWithModel:(NSString *)name; - (NSMutableDictionary *)general; - (BOOL)isValidMixPointPair:(int)i; - (BOOL)isValidMixPointPair:(int)i forRate:(int)rate;
 // Saved a moment after every change, like the original. preferencePath nil = never saved (tests).
+@property (nonatomic, copy) NSData *(^rawPeaks)(void); // 20 or more big-endian peak words, as the card gives them; nil = no card, meters stay dark
+- (int)peakInWords:(NSData *)w atIndex:(int)i; // dB, -64...0
 @property (nonatomic, copy) NSString *preferencePath; @property (nonatomic, strong) NSUndoManager *undoManager;
 - (void)loadPersistentSettings; - (void)savePersistentSettings; - (NSDictionary *)factorySettings; - (void)loadSettings:(NSDictionary *)d;
 @end
@@ -19,6 +21,7 @@ NSArray *MXSourceKeys(void); // general settings that change which sources exist
 @end
 @interface MXCartridgeControllerProFire2626 : MXCartridgeController @end
 @interface MXChannelStripController : MXCartridgeControllerProFire2626
+- (void)updateLeftPeak:(int)l rightPeak:(int)r; - (void)clearMeters:(BOOL)all;
 - (void)setChannelConstants:(NSDictionary *)d; - (void)setChannelSettings:(id)d; - (void)setDeviceSettings:(id)d; - (void)setInputSourcesMenu:(NSMenu *)m; - (void)validateSources:(MXDevice *)d;
 @end
 @interface MXMasterCartridgeController : MXChannelStripController @end

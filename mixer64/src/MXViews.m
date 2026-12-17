@@ -246,8 +246,27 @@ FLIP(YES)
 @implementation MXSliderCell @end
 
 #pragma mark meters and scales
-@interface MXPeakMeterView : NSView { int seg, hold; } @end
+@interface MXPeakMeterView : NSView { int seg, hold; float level, holdLevel; NSTimeInterval last, holdStart; BOOL clearHold; }
+@property (nonatomic) int peakHoldDelay; @property (nonatomic) BOOL peakHoldClipsOnly; @end
 @implementation MXPeakMeterView
+- (instancetype)initWithCoder:(NSCoder *)d { if ((self = [super initWithCoder:d])) { level = holdLevel = -64; _peakHoldDelay = 3; } return self; }
+- (instancetype)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { level = holdLevel = -64; _peakHoldDelay = 3; } return self; }
+- (void)setNilValueForKey:(NSString *)k {}
+static int segment(float dB) { int s = (int)(22 - 22 * log(fabsf(dB) + 1.0) / 4.1588830833596715); return s == 0 && dB > -64 ? 1 : s; } // 22 segments, -64 to 0 dB
+- (void)mxSetFloatValue:(float)v at:(NSTimeInterval)now { // falls 13.3 dB/s, the held peak 10 dB/s once its delay (seconds, -1 = forever, 0 = off) is over
+    if (!last) last = now; float dt = now - last; last = now;
+    if (v < level) level = MAX(v, level - dt / 0.075f); else level = v; level = MAX(level, -64);
+    BOOL over = clearHold || (_peakHoldDelay != -1 && now - holdStart >= _peakHoldDelay);
+    if (!_peakHoldDelay) holdLevel = -64;
+    else if (_peakHoldClipsOnly ? v >= 0 : v > holdLevel) { holdLevel = _peakHoldClipsOnly ? 0 : v; holdStart = now; clearHold = NO; }
+    else if (_peakHoldClipsOnly) { if (over || holdLevel < 0) holdLevel = -64; }
+    else if (v < holdLevel && over) holdLevel -= dt / 0.1f;
+    holdLevel = MAX(holdLevel, -64); int s = segment(level), h = segment(holdLevel); if (s != seg || h != hold) { seg = s; hold = h; self.needsDisplay = YES; }
+}
+- (void)setFloatValue:(float)v { [self mxSetFloatValue:v at:NSDate.timeIntervalSinceReferenceDate]; }
+- (void)clearPeakHold { clearHold = YES; }
+- (void)clear { last = holdStart = 0; seg = hold = 0; level = holdLevel = -64; self.needsDisplay = YES; }
+- (void)mouseDown:(NSEvent *)e { [self clearPeakHold]; }
 - (BOOL)isOpaque { return NO; }
 - (void)mxPart:(NSString *)n from:(CGFloat)y height:(CGFloat)h { NSRect b = self.bounds; if (h <= 0) return;
     [[NSImage themeImageNamed:n] drawInRect:NSMakeRect(NSMidX(b) - 12.5, NSMidY(b) - 55 + y, 25, h) fromRect:NSMakeRect(0, y, 25, h) operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil]; }
