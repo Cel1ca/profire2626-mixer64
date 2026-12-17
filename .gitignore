@@ -1,0 +1,14 @@
+.DS_Store
+build/
+*.o
+mixer64/test/nibtest
+agent64/pfagent
+tools/pfread
+tools/pfcur
+tools/pfwake
+tools/pfkeep
+tools/nibls
+
+# M-Audio binaries and their disassembly are not published
+/original/
+/analysis/

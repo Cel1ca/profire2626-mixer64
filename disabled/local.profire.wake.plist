@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>local.profire.wake</string>
+  <key>ProgramArguments</key><array><string>/Users/USERNAME/Library/Application Support/ProFireMixer/pfwake</string><string>auto</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>/Users/USERNAME/Library/Logs/ProFireWake.log</string>
+  <key>StandardErrorPath</key><string>/Users/USERNAME/Library/Logs/ProFireWake.log</string>
+</dict></plist>
